@@ -18,18 +18,29 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Copy Info.plist
-        run: cp Sources/Info.plist Sources/Masterhood/Info.plist || true
-
-      - name: Build unsigned IPA
+      - name: Ensure Info.plist is in correct location
         run: |
+          mkdir -p Sources/Masterhood
+          cp Sources/Info.plist Sources/Masterhood/Info.plist || echo "Info.plist copy skipped"
+
+      - name: Build and create IPA
+        run: |
+          echo "=== Starting build ==="
           xcodebuild -project Masterhood.xcodeproj -scheme Masterhood -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" clean build
-
-          mkdir -p build/Payload
-          cp -R build/Build/Products/Release-iphoneos/Masterhood.app build/Payload/
-          cd build && zip -r Masterhood.ipa Payload
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" clean build | tee build.log
+          
+          if [ ${PIPESTATUS[0]} -eq 0 ]; then
+            echo "Build succeeded"
+            mkdir -p build/Payload
+            cp -R build/Build/Products/Release-iphoneos/Masterhood.app build/Payload/
+            cd build && zip -r Masterhood.ipa Payload
+            echo "IPA created successfully"
+          else
+            echo "=== Build failed - last 50 lines of log ==="
+            tail -50 build.log
+            exit 1
+          fi
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
