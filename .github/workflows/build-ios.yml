@@ -19,6 +19,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Check game rules
+        run: |
+          swiftc Sources/Masterhood/{GameModels,GameState,Field,Regions,Tactics}.swift Tests/main.swift -o "$RUNNER_TEMP/check-game"
+          "$RUNNER_TEMP/check-game"
+
       - name: Install XcodeGen
         run: command -v xcodegen || brew install xcodegen
 

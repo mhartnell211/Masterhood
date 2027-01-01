@@ -242,6 +242,7 @@ final class GameState: ObservableObject {
 
     private func recordMastery(for memberIndex: Int, domain: Domain) {
         var member = party[memberIndex]
+        member.domains[domain] = 10
         member.masterDomain = domain
         member.masteredDomains.insert(domain)
         party[memberIndex] = member
@@ -274,56 +275,46 @@ final class GameState: ObservableObject {
         rewardText = "The full circle of mastery is complete."
     }
 
-    @Published private(set) var heroX = 5
-    @Published private(set) var heroY = 8
-    private static let positionKey = "masterhood.world.position.v1"
-
-    private func rememberPosition() {
-        UserDefaults.standard.set([heroX, heroY], forKey: Self.positionKey + mapLayer.rawValue)
+    @Published var position = CGPoint(x:24.5,y:33.5)
+    @Published var battle: Tactics?
+    private var locations: [String:CGPoint] = [:]
+    var field:Field { Field.regions[MapLayer.allCases.firstIndex(of:mapLayer) ?? 0] }
+    var nearby:Site? {
+        field.sites.filter { $0.distance(position) < 1.75 }.min { $0.distance(position) < $1.distance(position) }
     }
-
     private func restorePosition() {
-        heroX = 5
-        heroY = 8
-        guard let point = UserDefaults.standard.array(forKey: Self.positionKey + mapLayer.rawValue) as? [Int],
-              point.count == 2, ".:".contains(Ruins(mapLayer).tile(point[0], point[1])) else { return }
-        heroX = point[0]
-        heroY = point[1]
+        if let saved = locations[mapLayer.rawValue],field.clear(saved) {position = saved}
+        else {position = CGPoint(x:24.5,y:33.5)}
     }
-
-    func step(_ dx: Int, _ dy: Int) {
-        guard screen == .exploration, abs(dx)+abs(dy) == 1,
-              ".:".contains(Ruins(mapLayer).tile(heroX+dx, heroY+dy)) else { return }
-        heroX += dx
-        heroY += dy
-        rememberPosition()
-    }
-
     func interact() {
-        guard screen == .exploration else { return }
-        switch Ruins(mapLayer).nearby(heroX,heroY) {
-        case "R": pickEncounter()
-        case "C": openCamp()
-        case "G": advanceMapLayer()
-        case "B":
+        guard screen == .exploration, let site = nearby else {return}
+        switch site.kind {
+        case "Rune": pickEncounter()
+        case "Camp": openCamp()
+        case "Gate": advanceMapLayer()
+        case "Back":
+            locations[mapLayer.rawValue] = position
             mapLayer = mapLayer == .innerSanctum ? .floodedHall : .outerRuins
-            restorePosition()
-            persist()
+            restorePosition();persist()
+        case "Warp":
+            if let other = field.sites.first(where: {$0.kind == "Warp" && $0.id != site.id}) {
+                position = CGPoint(x:other.x,y:other.y);persist()
+            }
+        case "Duel", "Boss":
+            currentOption = nil;currentEncounter = nil
+            let foe = site.kind == "Boss" ? bossEnemy : enemy
+            pendingDomainGain = DomainGain(memberIndex:selectedMemberIndex,domain:foe.weakness)
+            beginCombat(enemy:foe)
         default: break
         }
     }
-
     func returnToMap() {
         pendingDomainGain = nil
         continueExploring()
     }
-
     func startGame() {
-        for layer in MapLayer.allCases {
-            UserDefaults.standard.removeObject(forKey: Self.positionKey + layer.rawValue)
-        }
-        heroX = 5
-        heroY = 8
+        locations = [:]; battle = nil; selectedMemberIndex = 0
+        position = CGPoint(x:24.5,y:33.5)
         party = Self.startingParty
         cardStash = Self.startingCardStash
         mapLayer = .outerRuins
@@ -367,6 +358,7 @@ final class GameState: ObservableObject {
     func advanceMapLayer() {
         guard let nextIndex = MapLayer.allCases.firstIndex(of: mapLayer).map({ $0 + 1 }),
               nextIndex < MapLayer.allCases.count else { return }
+        locations[mapLayer.rawValue] = position
         mapLayer = MapLayer.allCases[nextIndex]
         restorePosition()
         currentEncounter = nil
@@ -408,125 +400,28 @@ final class GameState: ObservableObject {
         currentEnemy = chosenEnemy
         enemyHP = chosenEnemy.hp
         partyHP = 24
-        supplyCharges = 1
-        selectedCardIndex = 0
+        battle = Tactics(party,chosenEnemy,supplyCharges)
         combatPhase = .playerTurn
-        combatLog = "\(chosenEnemy.name) steps forward."
         screen = .combat
-        message = "Turn-based combat begins."
+        message = chosenEnemy.name
         persist()
     }
-
-    func attackEnemy() {
-        guard currentEnemy != nil, combatPhase == .playerTurn else { return }
-        let roll = rollValue(1...6)
-        lastRoll = roll
-        let member = activeMember
-        let enemy = currentEnemy ?? self.enemy
-        let domainPressure = member.value(for: enemy.weakness) / 3
-        let damage = max(1, roll + member.value(for: .warfare) / 2 + domainPressure + warfareMasterBonus(for: member) - enemy.defense)
-        enemyHP -= damage
-        combatLog = "\(member.name) deals \(damage) damage to \(enemy.name)."
-        lastDamage = damage
-        showDamagePopup = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            self.showDamagePopup = false
+    func resolve(_ next:Tactics) {
+        guard screen == .combat else {return}
+        battle = next
+        supplyCharges = next.supply
+        partyHP = next.allies.reduce(0) { $0 + $1.hp }
+        enemyHP = next.foes.reduce(0) { $0 + $1.hp }
+        combatLog = next.log
+        if next.won || next.lost {
+            combatPhase = next.won ? .victory : .defeat
+            message = next.won ? "The line holds" : "The party regroups"
+            rewardText = next.won ? "All fronts cleared in \(next.beat) beats." : "Defeated. Return to camp to prepare."
+            rewardChoices = []
+            if next.won { prepareRewards(preferredDomain:pendingDomainGain?.domain) }
+            else { pendingDomainGain = nil;partyHP = 1 }
+            battle = nil;screen = .rewards
         }
-
-        if enemyHP <= 0 {
-            combatPhase = .victory
-            rewardText = "The Ruin Warden falls. The path opens."
-            prepareRewards(preferredDomain: currentOption?.domain ?? currentEnemy?.weakness)
-            screen = .rewards
-            persist()
-            return
-        }
-
-        enemyTurn()
-        persist()
-    }
-
-    func defend() {
-        guard combatPhase == .playerTurn else { return }
-        combatLog = "\(activeMember.name) braces for impact."
-        enemyTurn(reducedDamage: true)
-        persist()
-    }
-
-    func useSupply() {
-        guard combatPhase == .playerTurn, supplyCharges > 0 else { return }
-        supplyCharges -= 1
-        let heal = 4 + activeMember.value(for: .leadership) / 2 + craftsmanshipSupplyBonus(for: activeMember)
-        partyHP = min(24, partyHP + heal)
-        combatLog = "\(activeMember.name) rallies the party and restores \(heal) HP."
-        enemyTurn(reducedDamage: true)
-        persist()
-    }
-
-    func playCard(_ card: Card) {
-        guard combatPhase == .playerTurn else { return }
-        let member = activeMember
-        var enemyResponded = false
-
-        switch card.effect {
-        case .bladeBurst:
-            let damage = max(2, rollValue(1...6) + member.value(for: .warfare) + warfareMasterBonus(for: member) - (currentEnemy?.defense ?? 0))
-            enemyHP -= damage
-            lastDamage = damage
-            showDamagePopup = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                self.showDamagePopup = false
-            }
-            combatLog = "\(member.name) slashes with \(card.effect.title) for \(damage) damage."
-        case .shieldChant:
-            partyHP = min(24, partyHP + 3 + member.value(for: .leadership) / 2)
-            combatLog = "\(member.name) sings up a shielded stance."
-            enemyTurn(reducedDamage: true)
-            enemyResponded = true
-        case .shadowSlip:
-            let damage = max(1, rollValue(1...6) + member.value(for: .deception) - (currentEnemy?.defense ?? 0))
-            enemyHP -= damage
-            lastDamage = damage
-            showDamagePopup = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                self.showDamagePopup = false
-            }
-            combatLog = "\(member.name) slips around the guard for \(damage) damage."
-        case .fieldMend:
-            partyHP = min(24, partyHP + 5)
-            supplyCharges = min(2, supplyCharges + 1)
-            combatLog = "\(member.name) patches the party and restores supplies."
-            enemyTurn(reducedDamage: true)
-            enemyResponded = true
-        case .arcanePulse:
-            let damage = max(2, rollValue(1...6) + member.value(for: .enchantment) + enchantmentPulseBonus(for: member) - (currentEnemy?.defense ?? 0))
-            enemyHP -= damage
-            lastDamage = damage
-            showDamagePopup = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                self.showDamagePopup = false
-            }
-            combatLog = "\(member.name) releases a pulse of power for \(damage) damage."
-        case .tinkersEdge:
-            let damage = max(1, rollValue(1...6) + member.value(for: .craftsmanship) / 2)
-            enemyHP -= damage
-            lastDamage = damage
-            showDamagePopup = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                self.showDamagePopup = false
-            }
-            supplyCharges = min(2, supplyCharges + 1)
-            combatLog = "\(member.name) rigs a clever strike for \(damage) damage."
-        }
-
-        if enemyHP <= 0 {
-            combatPhase = .victory
-            rewardText = "\(currentEnemy?.name ?? "The enemy") is overcome."
-            screen = .rewards
-        } else if !enemyResponded {
-            enemyTurn()
-        }
-
         persist()
     }
 
@@ -583,27 +478,6 @@ final class GameState: ObservableObject {
         persist()
     }
 
-    private func enemyTurn(reducedDamage: Bool = false) {
-        guard let enemy = currentEnemy else { return }
-        combatPhase = .enemyTurn
-
-        let roll = rollValue(1...6)
-        lastRoll = roll
-        let mitigation = (reducedDamage ? 2 : 0) + deceptionMitigation(for: activeMember)
-        let damage = max(1, enemy.attack + roll / 2 - mitigation)
-        partyHP -= damage
-        combatLog = "\(enemy.name) strikes back for \(damage) damage."
-
-        if partyHP <= 0 {
-            combatPhase = .defeat
-            rewardText = "The party is overwhelmed."
-            prepareRewards(preferredDomain: currentOption?.domain ?? currentEnemy?.weakness)
-            screen = .rewards
-        } else {
-            combatPhase = .playerTurn
-        }
-    }
-
     func applyProgression() {
         claimReward(.domainGain)
     }
@@ -613,7 +487,7 @@ final class GameState: ObservableObject {
         currentEnemy = nil
         currentOption = nil
         rewardText = ""
-        supplyCharges = 1
+        battle = nil
         rewardChoices = []
         message = "Choose the next path through the ruins."
         screen = .exploration
@@ -668,7 +542,7 @@ final class GameState: ObservableObject {
     }
 
     private func persist() {
-        let snapshot = GameSnapshot(
+        var snapshot = GameSnapshot(
             screen: screen,
             selectedMemberIndex: selectedMemberIndex,
             selectedCardIndex: selectedCardIndex,
@@ -690,6 +564,9 @@ final class GameState: ObservableObject {
             party: party
         )
 
+        locations[mapLayer.rawValue] = position
+        snapshot.locations = locations
+        snapshot.battle = battle
         if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: Self.saveKey)
         }
@@ -717,10 +594,16 @@ final class GameState: ObservableObject {
         rewardChoices = snapshot.rewardChoices
         pendingDomainGain = snapshot.pendingDomainGain
         supplyCharges = snapshot.supplyCharges
+        locations = snapshot.locations
         mapLayer = snapshot.mapLayer
         restorePosition()
         cardStash = snapshot.cardStash
         party = snapshot.party
+        battle = snapshot.battle
+        if screen == .combat && battle == nil {
+            if let foe = currentEnemy {battle = Tactics(party,foe,supplyCharges);partyHP = 24}
+            else {screen = .exploration}
+        }
         updateEndgameIfNeeded()
     }
 

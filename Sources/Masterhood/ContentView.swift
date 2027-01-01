@@ -32,13 +32,14 @@ struct ContentView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 16) {
-                            header
+                            if game.screen != .combat && game.screen != .cards {header}
                             switch game.screen {
                             case .title: titleScreen
-                            case .cards: cardsScreen
+                            case .cards: FormationView()
                             case .camp: campScreen
                             case .interaction: interactionScreen
-                            case .combat: combatScreen
+                            case .combat:
+                                if let f = game.battle { BattleView(fight:f) }
                             case .rewards: rewardsScreen
                             case .progression: progressionScreen
                             case .ending: endingScreen
@@ -96,7 +97,7 @@ struct ContentView: View {
                 Text("A party adventure about mastering six domains and surviving the ruins.")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .multilineTextAlignment(.center)
-                Text("Walk with the arrows. Approach a glowing rune to investigate, a fire to camp or an arch to travel.")
+                Text("Drag the stick to walk. Tap the region name for a map. Seek orange flames for combat, diamonds for mysteries and tents for camp.")
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -177,104 +178,6 @@ struct ContentView: View {
         }
     }
 
-    private var cardsScreen: some View {
-        VStack(spacing: 14) {
-            card {
-                Text("Card Manager")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text("Equip cards to the active character. Scholarship raises the slot limit.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-            }
-
-            partyRow
-
-            card {
-                let member = game.party[game.selectedMemberIndex]
-                Text(member.name)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                Text("Slots: \(member.equippedCards.count)/\(member.cardSlots)")
-                    .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(.secondary)
-
-                if member.equippedCards.isEmpty {
-                    Text("No cards equipped.")
-                        .font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(member.equippedCards) { card in
-                            Button {
-                                game.unequipCard(card)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(card.effect.title)
-                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        Text(card.effect.blurb)
-                                            .font(.system(size: 13, design: .rounded))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text("Unequip")
-                                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(ChoiceButtonStyle())
-                        }
-                    }
-                }
-            }
-
-            card {
-                Text("Card Stash")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                if game.cardStash.isEmpty {
-                    Text("No spare cards yet.")
-                        .font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(game.cardStash) { card in
-                            Button {
-                                game.equipCard(card)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(card.effect.title)
-                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        Text("\(card.effect.domain.title): \(card.effect.blurb)")
-                                            .font(.system(size: 13, design: .rounded))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text("Equip")
-                                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(ChoiceButtonStyle())
-                            .disabled(game.party[game.selectedMemberIndex].equippedCards.count >= game.party[game.selectedMemberIndex].cardSlots)
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button("Back to Explore") {
-                    game.continueExploring()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-
-                Button("Next Member") {
-                    game.switchMember()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-        }
-    }
-
     private var interactionScreen: some View {
         VStack(spacing: 14) {
             if let encounter = game.currentEncounter {
@@ -302,123 +205,6 @@ struct ContentView: View {
                     }
                     .buttonStyle(ChoiceButtonStyle())
                 }
-            }
-        }
-    }
-
-    private var combatScreen: some View {
-        VStack(spacing: 14) {
-            card {
-                Text("Turn-Based Combat")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Use the active character's domain strengths to survive the fight.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-                    .padding(.top, 4)
-            }
-            .animation(.easeInOut, value: game.combatPhase)
-
-            if let enemy = game.currentEnemy {
-                card {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(enemy.name)
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundStyle(.red)
-                            HStack {
-                                Text("HP")
-                                ProgressView(value: Double(max(0, game.enemyHP)), total: Double(enemy.hp))
-                                    .progressViewStyle(LinearProgressViewStyle(tint: .red))
-                                    .frame(width: 120)
-                                Text("\(max(0, game.enemyHP))/\(enemy.hp)")
-                            }
-                            Text("Weak to \(enemy.weakness.title)")
-                                .font(.system(size: 14, design: .rounded))
-                                .foregroundStyle(.yellow)
-                                .bold()
-                        }
-                        Spacer()
-                    }
-                }
-            }
-
-            card {
-                ScrollView {
-                    Text(game.combatLog)
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                }
-                .frame(height: 100)
-                if game.showDamagePopup {
-                    Text("-\(game.lastDamage)")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(.red)
-                        .transition(.scale.combined(with: .opacity))
-                }
-                HStack {
-                    Text("Party HP: \(max(0, game.partyHP))/24")
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("Supplies: \(game.supplyCharges)")
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if !game.activeMember.equippedCards.isEmpty {
-                VStack(spacing: 10) {
-                    Text("Active: \(game.activeMember.name)")
-                        .font(.headline)
-                        .foregroundStyle(.cyan)
-                        .padding(.bottom, 4)
-                    ForEach(game.activeMember.equippedCards) { card in
-                        Button {
-                            game.playCard(card)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(card.effect.title)
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                Text("\(card.effect.domain.title): \(card.effect.blurb)")
-                                    .font(.system(size: 13, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(ChoiceButtonStyle())
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button("Attack") {
-                    game.attackEnemy()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-
-                Button("Defend") {
-                    game.defend()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-
-            Button("Use Supply") {
-                game.useSupply()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(game.supplyCharges == 0)
-
-            Button("Switch Character") {
-                game.switchMember()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            if game.combatPhase == .victory || game.combatPhase == .defeat {
-                Button("Resolve Fight") {
-                    game.applyProgression()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .transition(.scale.combined(with: .opacity))
             }
         }
     }
