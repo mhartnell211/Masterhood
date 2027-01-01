@@ -142,7 +142,7 @@ struct RewardOption: Identifiable, Codable, Equatable {
 }
 
 struct PartyMember: Identifiable, Codable, Equatable {
-    let id = UUID()
+    let id: UUID
     var name: String
     var domains: [Domain: Int]
     var equippedCards: [Card]
