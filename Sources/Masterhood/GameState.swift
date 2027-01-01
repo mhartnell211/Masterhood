@@ -274,7 +274,56 @@ final class GameState: ObservableObject {
         rewardText = "The full circle of mastery is complete."
     }
 
+    @Published private(set) var heroX = 5
+    @Published private(set) var heroY = 8
+    private static let positionKey = "masterhood.world.position.v1"
+
+    private func rememberPosition() {
+        UserDefaults.standard.set([heroX, heroY], forKey: Self.positionKey + mapLayer.rawValue)
+    }
+
+    private func restorePosition() {
+        heroX = 5
+        heroY = 8
+        guard let point = UserDefaults.standard.array(forKey: Self.positionKey + mapLayer.rawValue) as? [Int],
+              point.count == 2, ".:".contains(Ruins(mapLayer).tile(point[0], point[1])) else { return }
+        heroX = point[0]
+        heroY = point[1]
+    }
+
+    func step(_ dx: Int, _ dy: Int) {
+        guard screen == .exploration, abs(dx)+abs(dy) == 1,
+              ".:".contains(Ruins(mapLayer).tile(heroX+dx, heroY+dy)) else { return }
+        heroX += dx
+        heroY += dy
+        rememberPosition()
+    }
+
+    func interact() {
+        guard screen == .exploration else { return }
+        switch Ruins(mapLayer).nearby(heroX,heroY) {
+        case "R": pickEncounter()
+        case "C": openCamp()
+        case "G": advanceMapLayer()
+        case "B":
+            mapLayer = mapLayer == .innerSanctum ? .floodedHall : .outerRuins
+            restorePosition()
+            persist()
+        default: break
+        }
+    }
+
+    func returnToMap() {
+        pendingDomainGain = nil
+        continueExploring()
+    }
+
     func startGame() {
+        for layer in MapLayer.allCases {
+            UserDefaults.standard.removeObject(forKey: Self.positionKey + layer.rawValue)
+        }
+        heroX = 5
+        heroY = 8
         party = Self.startingParty
         cardStash = Self.startingCardStash
         mapLayer = .outerRuins
@@ -319,6 +368,7 @@ final class GameState: ObservableObject {
         guard let nextIndex = MapLayer.allCases.firstIndex(of: mapLayer).map({ $0 + 1 }),
               nextIndex < MapLayer.allCases.count else { return }
         mapLayer = MapLayer.allCases[nextIndex]
+        restorePosition()
         currentEncounter = nil
         message = "\(mapLayer.title): \(mapLayer.flavor)"
         persist()
@@ -668,6 +718,7 @@ final class GameState: ObservableObject {
         pendingDomainGain = snapshot.pendingDomainGain
         supplyCharges = snapshot.supplyCharges
         mapLayer = snapshot.mapLayer
+        restorePosition()
         cardStash = snapshot.cardStash
         party = snapshot.party
         updateEndgameIfNeeded()

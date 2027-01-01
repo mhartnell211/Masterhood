@@ -13,33 +13,58 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 16) {
-                header
-
-                switch game.screen {
-                case .title:
-                    titleScreen
-                case .exploration:
-                    explorationScreen
-                case .cards:
-                    cardsScreen
-                case .camp:
-                    campScreen
-                case .interaction:
-                    interactionScreen
-                case .combat:
-                    combatScreen
-                case .rewards:
-                    rewardsScreen
-                case .progression:
-                    progressionScreen
-                case .ending:
-                    endingScreen
+            VStack(spacing: 8) {
+                if game.screen != .title {
+                    HStack {
+                        if game.screen != .exploration && game.screen != .ending {
+                            Button("‹ Map") {
+                                if [.combat, .rewards].contains(game.screen) { confirmExit = true }
+                                else { game.returnToMap() }
+                            }
+                        }
+                        Spacer()
+                        Button("Save & Title") { game.saveGame(); paused = true }
+                    }
+                    .buttonStyle(.bordered).tint(.mint).padding(.horizontal)
+                }
+                if game.screen == .exploration {
+                    WorldView()
+                } else {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            header
+                            switch game.screen {
+                            case .title: titleScreen
+                            case .cards: cardsScreen
+                            case .camp: campScreen
+                            case .interaction: interactionScreen
+                            case .combat: combatScreen
+                            case .rewards: rewardsScreen
+                            case .progression: progressionScreen
+                            case .ending: endingScreen
+                            case .exploration: EmptyView()
+                            }
+                        }.padding()
+                    }.id(game.screen.rawValue)
                 }
             }
-            .padding()
+        }
+        .preferredColorScheme(.dark)
+        .confirmationDialog("Leave this encounter and forfeit its reward?", isPresented: $confirmExit, titleVisibility: .visible) {
+            Button("Leave for map", role: .destructive) { game.returnToMap() }
+            Button("Stay", role: .cancel) {}
+        }
+        .fullScreenCover(isPresented: $paused) {
+            VStack(spacing: 24) {
+                Text("Masterhood").font(.largeTitle.bold())
+                Text("Saved · " + game.mapLayer.title)
+                Button("Resume") { paused = false }.buttonStyle(.borderedProminent)
+            }.preferredColorScheme(.dark)
         }
     }
+
+    @State private var paused = false
+    @State private var confirmExit = false
 
     private var header: some View {
         VStack(spacing: 8) {
@@ -62,7 +87,7 @@ struct ContentView: View {
                 Text("A party adventure about mastering six domains and surviving the ruins.")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .multilineTextAlignment(.center)
-                Text("The first playable slice focuses on exploration, domain choices, and turn-based combat.")
+                Text("Walk with the arrows. Approach a glowing rune to investigate, a fire to camp or an arch to travel.")
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -72,53 +97,6 @@ struct ContentView: View {
                 game.startGame()
             }
             .buttonStyle(PrimaryButtonStyle())
-        }
-    }
-
-    private var explorationScreen: some View {
-        VStack(spacing: 14) {
-            card {
-                Text(game.mapLayer.title)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text(game.mapLayer.flavor)
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-            }
-
-            partyRow
-
-            card {
-                Text("Current Path")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text("Move through a tiny fogged map and trigger an encounter.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-            }
-
-            Button("Find an Encounter") {
-                game.pickEncounter()
-            }
-            .buttonStyle(PrimaryButtonStyle())
-
-            Button("Push Deeper") {
-                game.advanceMapLayer()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Manage Cards") {
-                game.openCardManager()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Set Up Camp") {
-                game.openCamp()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Switch Active Character") {
-                game.switchMember()
-            }
-            .buttonStyle(SecondaryButtonStyle())
         }
     }
 
