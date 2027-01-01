@@ -333,7 +333,7 @@ final class GameState: ObservableObject {
         let success = score >= option.difficulty + 3
 
         rewardText = success ? option.rewardText : option.failureText
-        pendingDomainGain = (memberIndex: selectedMemberIndex, domain: option.domain)
+        pendingDomainGain = DomainGain(memberIndex: selectedMemberIndex, domain: option.domain)
 
         if success {
             if coinFlipValue() {
@@ -422,12 +422,12 @@ final class GameState: ObservableObject {
         case .bladeBurst:
             let damage = max(2, rollValue(1...6) + member.value(for: .warfare) + warfareMasterBonus(for: member) - (currentEnemy?.defense ?? 0))
             enemyHP -= damage
-            combatLog = "\(member.name) slashes with \(card.effect.title) for \(damage) damage."
             lastDamage = damage
             showDamagePopup = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.showDamagePopup = false
             }
+            combatLog = "\(member.name) slashes with \(card.effect.title) for \(damage) damage."
         case .shieldChant:
             partyHP = min(24, partyHP + 3 + member.value(for: .leadership) / 2)
             combatLog = "\(member.name) sings up a shielded stance."
@@ -436,12 +436,12 @@ final class GameState: ObservableObject {
         case .shadowSlip:
             let damage = max(1, rollValue(1...6) + member.value(for: .deception) - (currentEnemy?.defense ?? 0))
             enemyHP -= damage
-            combatLog = "\(member.name) slips around the guard for \(damage) damage."
             lastDamage = damage
             showDamagePopup = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.showDamagePopup = false
             }
+            combatLog = "\(member.name) slips around the guard for \(damage) damage."
         case .fieldMend:
             partyHP = min(24, partyHP + 5)
             supplyCharges = min(2, supplyCharges + 1)
@@ -451,22 +451,22 @@ final class GameState: ObservableObject {
         case .arcanePulse:
             let damage = max(2, rollValue(1...6) + member.value(for: .enchantment) + enchantmentPulseBonus(for: member) - (currentEnemy?.defense ?? 0))
             enemyHP -= damage
-            combatLog = "\(member.name) releases a pulse of power for \(damage) damage."
             lastDamage = damage
             showDamagePopup = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.showDamagePopup = false
             }
+            combatLog = "\(member.name) releases a pulse of power for \(damage) damage."
         case .tinkersEdge:
             let damage = max(1, rollValue(1...6) + member.value(for: .craftsmanship) / 2)
             enemyHP -= damage
-            supplyCharges = min(2, supplyCharges + 1)
-            combatLog = "\(member.name) rigs a clever strike for \(damage) damage."
             lastDamage = damage
             showDamagePopup = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.showDamagePopup = false
             }
+            supplyCharges = min(2, supplyCharges + 1)
+            combatLog = "\(member.name) rigs a clever strike for \(damage) damage."
         }
 
         if enemyHP <= 0 {
