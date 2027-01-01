@@ -44,6 +44,13 @@ struct Tactics: Codable {
     var draw:[MoveCard] = []
     var hand:[MoveCard] = []
     var spent:[MoveCard] = []
+    // Slots 0/1 are the first lane, 2/3 the second. Even slots stand in front.
+    static let vacancy = Fighter(name:"",hp:0,power:0,period:1,clock:0)
+    mutating func move(_ source:Int,to destination:Int) {
+        guard allies.indices.contains(source), allies[source].hp > 0, (0..<4).contains(destination) else {return}
+        if allies.count == 3 { allies.append(Self.vacancy) }
+        allies.swapAt(source,destination)
+    }
     var beat = 0
     var charge = 0
     var supply:Int
@@ -61,7 +68,11 @@ struct Tactics: Codable {
             allies.append(Fighter(name:p.name,hp:8,power:strength,period:speed,clock:speed,shield:p.hasMastered(.deception) ? 2 : 0,hero:i))
             for c in p.equippedCards {draw.append(MoveCard(c.effect,i,p))}
         }
-        draw.shuffle(); refill()
+        draw.shuffle()
+        if let first = draw.firstIndex(where: { $0.effect == .shadowSlip }) {
+            hand.append(draw.remove(at:first))
+        }
+        refill()
     }
     mutating func refill() {
         while hand.count < 3 {
@@ -70,12 +81,14 @@ struct Tactics: Codable {
         }
     }
     func target(_ i:Int, in team:[Fighter]) -> Int? {
-        team[i].hp > 0 ? i : team.firstIndex { $0.hp > 0 }
+        let front = i < 2 ? 0 : 2
+        return [front,front+1,2-front,3-front].first { team.indices.contains($0) && team[$0].hp > 0 }
     }
     mutating func play(_ index:Int, on i:Int) {
-        guard hand.indices.contains(index), allies.indices.contains(i) else {return}
+        guard hand.indices.contains(index) else {return}
         let c = hand[index]
-        guard (c.friendly ? allies[i].hp : foes[i].hp) > 0 else {return}
+        let team = c.friendly ? allies : foes
+        guard team.indices.contains(i), team[i].hp > 0 else {return}
         spent.append(hand.remove(at:index))
         switch c.effect {
         case .fieldMend: allies[i].hp = min(8,allies[i].hp+c.power)
@@ -86,10 +99,13 @@ struct Tactics: Codable {
             if c.effect == .shadowSlip {foes[i].clock += 1}
             if c.effect == .tinkersEdge {supply = min(3,supply+1)}
         }
-        refill(); advance(c.effect.title)
+        advance(c.effect.title)
+        if hand.isEmpty {refill()}
     }
     mutating func cycle() {
-        spent += hand;hand.removeAll();refill()
+        let old = hand
+        hand.removeAll();refill()
+        spent += old;refill()
         if charge < 3 {advance("Redraw")} else {log = "Free redraw"}
         charge = 0
     }
@@ -100,18 +116,25 @@ struct Tactics: Codable {
             foes[i].clock -= 1
             if foes[i].clock == 0, let j = target(i,in:allies) {
                 let n = foes[i].power
+                let before = allies[j].hp
                 allies[j].hit(n);foes[i].clock = foes[i].period
-                events.append("\(allies[j].name) took \(n) before guard")
+                events.append("\(foes[i].name) → \(allies[j].name) −\(before-allies[j].hp)")
             }
         }
         for i in allies.indices where allies[i].hp > 0 {
             allies[i].clock -= 1
             if allies[i].clock == 0, let j = target(i,in:foes) {
                 let n = allies[i].power
+                let before = foes[j].hp
                 foes[j].hit(n);allies[i].clock = allies[i].period
-                events.append("\(allies[i].name) hit \(foes[j].name) for \(n)")
+                events.append("\(allies[i].name) → \(foes[j].name) −\(before-foes[j].hp)")
             }
         }
+        let standing = Set(allies.filter { $0.hp > 0 }.map { $0.hero })
+        hand.removeAll { !standing.contains($0.owner) }
+        draw.removeAll { !standing.contains($0.owner) }
+        spent.removeAll { !standing.contains($0.owner) }
+        if hand.isEmpty && !won && !lost { refill() }
         log = events.joined(separator:" · ")
     }
 }

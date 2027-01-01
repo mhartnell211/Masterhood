@@ -11,13 +11,13 @@ struct WorldView: View {
     var body: some View {
         VStack(spacing:6) {
             HStack {
-                Button { atlas.toggle() } label: { Label(game.mapLayer.title,systemImage:"map.fill") }
+                Button { atlas.toggle() } label: { Label(atlas ? "Close map" : "Map",systemImage:"map.fill") }
                 Spacer()
                 Button("Party & Deck") { game.openCardManager() }
-            }.buttonStyle(.bordered).tint(.mint).padding(.horizontal,10)
+            }.buttonStyle(.bordered).controlSize(.large).tint(.mint).padding(.horizontal,10).zIndex(2)
             GeometryReader { g in
                 scene(g.size)
-            }.clipped()
+            }.clipped().allowsHitTesting(false)
             HStack {
                 ZStack {
                     Circle().fill(.white.opacity(0.1)).overlay(Circle().stroke(.mint.opacity(0.4)))
@@ -62,7 +62,7 @@ struct WorldView: View {
                 .position(x:x+p.x*u,y:y+p.y*u-u*0.45-CGFloat(abs(sin(stridePhase)))*3)
         }.frame(width:size.width,height:size.height,alignment:.topLeading)
         .overlay(alignment:.top) {
-            Text(atlas ? "Map • tap region name to return" : "♥ \(game.partyHP)   •   \(game.supplyCharges) supplies   •   North ↑")
+            Text(atlas ? "Tap Close map to return" : "\(game.mapLayer.title) · ♥ \(game.partyHP) · North ↑")
                 .font(.caption.bold()).padding(7).background(.black.opacity(0.75),in:Capsule()).padding(6)
         }.overlay(alignment:.bottom) {
             if atlas { Text("Orange: duel · Mint: rune · Purple: warp").font(.caption).padding(5) }

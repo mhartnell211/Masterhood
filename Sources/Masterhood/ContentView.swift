@@ -11,7 +11,7 @@ struct ContentView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .ignoresSafeArea()
+            .ignoresSafeArea().allowsHitTesting(false)
 
             VStack(spacing: 8) {
                 if game.screen != .title {
@@ -25,10 +25,12 @@ struct ContentView: View {
                         Spacer()
                         Button("Save & Title") { game.saveGame(); paused = true }
                     }
-                    .buttonStyle(.bordered).tint(.mint).padding(.horizontal)
+                    .buttonStyle(.bordered).controlSize(.large).tint(.mint).padding(.horizontal).zIndex(3)
                 }
                 if game.screen == .exploration {
                     WorldView()
+                } else if game.screen == .combat, let f = game.battle {
+                    BattleView(fight:f).padding(.horizontal,10)
                 } else {
                     ScrollView {
                         VStack(spacing: 16) {
@@ -38,8 +40,7 @@ struct ContentView: View {
                             case .cards: FormationView()
                             case .camp: campScreen
                             case .interaction: interactionScreen
-                            case .combat:
-                                if let f = game.battle { BattleView(fight:f) }
+                            case .combat: EmptyView()
                             case .rewards: rewardsScreen
                             case .progression: progressionScreen
                             case .ending: endingScreen
@@ -97,7 +98,7 @@ struct ContentView: View {
                 Text("A party adventure about mastering six domains and surviving the ruins.")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .multilineTextAlignment(.center)
-                Text("Drag the stick to walk. Tap the region name for a map. Seek orange flames for combat, diamonds for mysteries and tents for camp.")
+                Text("Drag the stick to walk. Tap Map for an overview. Seek orange flames for combat, diamonds for mysteries and tents for camp.")
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
