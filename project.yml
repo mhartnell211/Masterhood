@@ -8,17 +8,18 @@ targets:
     type: application
     platform: iOS
     sources: 
-      - path: Sources
-      - path: Sources/Info.plist
       - path: Sources/Masterhood
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Masterhood
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: Night
+          UIImageName: LaunchHero
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.mitch.masterhood
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"

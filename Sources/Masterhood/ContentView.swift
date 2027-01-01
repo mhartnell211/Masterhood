@@ -56,6 +56,7 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $paused) {
             VStack(spacing: 24) {
+                openingArt
                 Text("Masterhood").font(.largeTitle.bold())
                 Text("Saved · " + game.mapLayer.title)
                 Button("Resume") { paused = false }.buttonStyle(.borderedProminent)
@@ -66,8 +67,16 @@ struct ContentView: View {
     @State private var paused = false
     @State private var confirmExit = false
 
+    private var openingArt: some View {
+        Image("MoonGate").resizable().interpolation(.none).scaledToFit()
+            .frame(maxWidth: 480, maxHeight: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityLabel("A hooded explorer in moonlit ruins")
+    }
+
     private var header: some View {
         VStack(spacing: 8) {
+            if game.screen == .title { openingArt }
             Text("Masterhood")
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
