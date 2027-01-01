@@ -3,48 +3,53 @@ name: Build iOS App (Unsigned IPA)
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: command -v xcodegen || brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Ensure Info.plist is in correct location
+      - name: Build unsigned IPA
+        shell: bash
         run: |
-          mkdir -p Sources/Masterhood
-          cp Sources/Info.plist Sources/Masterhood/Info.plist || echo "Info.plist copy skipped"
-
-      - name: Build and create IPA
-        run: |
-          echo "=== Starting build ==="
+          set -eo pipefail
           xcodebuild -project Masterhood.xcodeproj -scheme Masterhood -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" clean build | tee build.log
-          
-          if [ ${PIPESTATUS[0]} -eq 0 ]; then
-            echo "Build succeeded"
-            mkdir -p build/Payload
-            cp -R build/Build/Products/Release-iphoneos/Masterhood.app build/Payload/
-            cd build && zip -r Masterhood.ipa Payload
-            echo "IPA created successfully"
-          else
-            echo "=== Build failed - last 50 lines of log ==="
-            tail -50 build.log
-            exit 1
-          fi
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" clean build 2>&1 | tee build.log
+
+          mkdir -p build/Payload
+          cp -R build/Build/Products/Release-iphoneos/Masterhood.app build/Payload/
+          test -x build/Payload/Masterhood.app/Masterhood
+          cd build && zip -r Masterhood.ipa Payload
+
+      - name: Save failed build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xcode-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Masterhood-IPA
           path: build/Masterhood.ipa
+          if-no-files-found: error
           retention-days: 30
