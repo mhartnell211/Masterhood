@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct ContentView: View {
     @EnvironmentObject private var game: GameState
@@ -560,7 +561,8 @@ struct ContentView: View {
                 card {
                     Text(member.name)
                         .font(.system(size: 18, weight: .bold, design: .rounded))
-                    Text("Mastered: \(member.masteredDomains.map { $0.title }.sorted().joined(separator: \", \"))")
+                    let names = member.masteredDomains.map { $0.title }.sorted().joined(separator: ", ")
+                    Text("Mastered: " + names)
                         .font(.system(size: 13, design: .rounded))
                         .foregroundStyle(.secondary)
                 }
