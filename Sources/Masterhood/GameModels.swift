@@ -38,9 +38,9 @@ enum Domain: String, CaseIterable, Identifiable, Codable {
 
     var masteryBlurb: String {
         switch self {
-        case .warfare: return "+2 damage on attacks and Blade Burst."
+        case .warfare: return "+2 Blade Burst damage and +2 to Ellio’s auto-strike."
         case .scholarship: return "+1 card slot."
-        case .deception: return "Enemy counterattacks deal 1 less damage."
+        case .deception: return "Start combat with 2 guard."
         case .leadership: return "Resting at camp heals 4 more HP."
         case .enchantment: return "Arcane Pulse deals 2 extra damage."
         case .craftsmanship: return "Using supplies heals 2 more HP."
@@ -106,18 +106,18 @@ enum CardEffect: String, CaseIterable, Codable, Identifiable {
 
     var blurb: String {
         switch self {
-        case .bladeBurst: return "A hard strike that punches through armor."
+        case .bladeBurst: return "A heavy strike against one foe."
         case .shieldChant: return "Reinforce the party before the enemy answer."
-        case .shadowSlip: return "Exploit a gap and soften the next hit."
+        case .shadowSlip: return "Strike and delay an enemy by one beat."
         case .fieldMend: return "Repair wounds and keep the run alive."
         case .arcanePulse: return "Flood the enemy with raw magical force."
-        case .tinkersEdge: return "Convert supplies into a sharp tactical advantage."
+        case .tinkersEdge: return "Strike a foe and recover a supply."
         }
     }
 }
 
 struct Card: Identifiable, Codable, Equatable {
-    let id = UUID()
+    var id = UUID()
     let effect: CardEffect
 }
 
@@ -135,7 +135,7 @@ enum RewardKind: String, Codable, Equatable, Identifiable {
 }
 
 struct RewardOption: Identifiable, Codable, Equatable {
-    let id = UUID()
+    var id = UUID()
     let title: String
     let details: String
     let kind: RewardKind
@@ -168,7 +168,7 @@ struct PartyMember: Identifiable, Codable, Equatable {
 
     var cardSlots: Int {
         let masteryBonus = hasMastered(.scholarship) ? 1 : 0
-        return max(1, min(4, 1 + value(for: .scholarship) / 3 + masteryBonus))
+        return max(1, min(5, 2 + value(for: .scholarship) / 3 + masteryBonus))
     }
 
     init(id: UUID = UUID(), name: String, domains: [Domain : Int], equippedCards: [Card], masterDomain: Domain?, masteredDomains: Set<Domain> = []) {
@@ -202,7 +202,7 @@ struct PartyMember: Identifiable, Codable, Equatable {
 }
 
 struct EncounterOption: Identifiable, Codable, Equatable {
-    let id = UUID()
+    var id = UUID()
     let title: String
     let domain: Domain
     let difficulty: Int
@@ -211,14 +211,14 @@ struct EncounterOption: Identifiable, Codable, Equatable {
 }
 
 struct EncounterNode: Identifiable, Codable, Equatable {
-    let id = UUID()
+    var id = UUID()
     let title: String
     let flavor: String
     let options: [EncounterOption]
 }
 
 struct Enemy: Identifiable, Codable, Equatable {
-    let id = UUID()
+    var id = UUID()
     let name: String
     let hp: Int
     let attack: Int
@@ -227,6 +227,9 @@ struct Enemy: Identifiable, Codable, Equatable {
 }
 
 struct GameSnapshot: Codable {
+    var battle: Tactics? = nil
+    var exploration = ExplorationProgress()
+    var locations: [String:CGPoint] = [:]
     var screen: Screen
     var selectedMemberIndex: Int
     var selectedCardIndex: Int
@@ -266,7 +269,7 @@ struct GameSnapshot: Codable {
         case supplyCharges
         case mapLayer
         case cardStash
-        case party
+        case party, battle, locations, exploration
     }
 
     init(
@@ -332,6 +335,9 @@ struct GameSnapshot: Codable {
         mapLayer = try container.decode(MapLayer.self, forKey: .mapLayer)
         cardStash = try container.decode([Card].self, forKey: .cardStash)
         party = try container.decode([PartyMember].self, forKey: .party)
+        exploration = try container.decodeIfPresent(ExplorationProgress.self,forKey:.exploration) ?? ExplorationProgress()
+        locations = try container.decodeIfPresent([String:CGPoint].self, forKey:.locations) ?? [:]
+        battle = try container.decodeIfPresent(Tactics.self, forKey:.battle)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -355,5 +361,26 @@ struct GameSnapshot: Codable {
         try container.encode(mapLayer, forKey: .mapLayer)
         try container.encode(cardStash, forKey: .cardStash)
         try container.encode(party, forKey: .party)
+        try container.encode(exploration,forKey:.exploration)
+        try container.encode(locations, forKey:.locations)
+        try container.encodeIfPresent(battle, forKey:.battle)
+    }
+}
+
+struct ExplorationProgress: Codable {
+    var defeated = Set<String>()
+    var claimed = Set<String>()
+    var fighting:String?
+    var lit:[String:Int] = [:]
+    mutating func light(_ color:String, in region:String, order:[String]) -> Int {
+        let n = lit[region] ?? 0
+        guard n < order.count else {return n}
+        let updated = order[n] == color ? n+1 : 0
+        lit[region] = updated
+        return updated
+    }
+    mutating func finish(_ victory:Bool) {
+        if let key = fighting, victory { defeated.insert(key) }
+        fighting = nil
     }
 }

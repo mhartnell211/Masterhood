@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 
 struct ContentView: View {
+    @Environment(\.verticalSizeClass) private var vertical
     @EnvironmentObject private var game: GameState
 
     var body: some View {
@@ -11,43 +12,70 @@ struct ContentView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .ignoresSafeArea()
+            .ignoresSafeArea().allowsHitTesting(false)
 
-            VStack(spacing: 16) {
-                header
-
-                switch game.screen {
-                case .title:
-                    titleScreen
-                case .exploration:
-                    explorationScreen
-                case .cards:
-                    cardsScreen
-                case .camp:
-                    campScreen
-                case .interaction:
-                    interactionScreen
-                case .combat:
-                    combatScreen
-                case .rewards:
-                    rewardsScreen
-                case .progression:
-                    progressionScreen
-                case .ending:
-                    endingScreen
+            VStack(spacing: vertical == .compact ? 2 : 8) {
+                if game.screen != .title {
+                    HStack {
+                        if game.screen != .exploration && game.screen != .ending {
+                            Button("‹ Map") {
+                                if [.combat, .rewards].contains(game.screen) { confirmExit = true }
+                                else { game.returnToMap() }
+                            }
+                        }
+                        Spacer()
+                        Button("Save & Title") { page = .home; game.saveAndExit() }
+                    }
+                    .buttonStyle(.bordered).controlSize(vertical == .compact ? .regular : .large).tint(.mint).padding(.horizontal).zIndex(3)
+                }
+                if game.screen == .exploration {
+                    WorldView()
+                } else if game.screen == .combat, let f = game.battle {
+                    BattleView(fight:f).padding(.horizontal,10)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            if game.screen != .combat && game.screen != .cards && (game.screen != .title || page == .home || page == .intro) {header}
+                            switch game.screen {
+                            case .title: titleScreen
+                            case .cards: FormationView()
+                            case .camp: campScreen
+                            case .interaction: interactionScreen
+                            case .combat: EmptyView()
+                            case .rewards: rewardsScreen
+                            case .progression: progressionScreen
+                            case .ending: endingScreen
+                            case .exploration: EmptyView()
+                            }
+                        }.padding()
+                    }.id(game.screen.rawValue + String(describing:page))
                 }
             }
-            .padding()
         }
+        .preferredColorScheme(.dark)
+        .confirmationDialog("Leave this encounter and forfeit its reward?", isPresented: $confirmExit, titleVisibility: .visible) {
+            Button("Leave for map", role: .destructive) { game.returnToMap() }
+            Button("Stay", role: .cancel) {}
+        }
+    }
+
+    @State private var confirmExit = false
+
+    private var openingArt: some View {
+        Image("MoonGate").resizable().interpolation(.none).scaledToFit()
+            .frame(maxWidth: 480, maxHeight: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityLabel("A hooded explorer in moonlit ruins")
     }
 
     private var header: some View {
         VStack(spacing: 8) {
+            if game.screen == .title { openingArt }
             Text("Masterhood")
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .shadow(color: .purple.opacity(0.8), radius: 5, x: 0, y: 3)
-            Text(game.message)
+            Text(game.screen == .title ? "The Ruins of Old Pass" : game.message)
                 .font(.system(size: 15, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -56,70 +84,129 @@ struct ContentView: View {
         .padding(.top, 8)
     }
 
-    private var titleScreen: some View {
-        VStack(spacing: 18) {
-            card {
-                Text("A party adventure about mastering six domains and surviving the ruins.")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .multilineTextAlignment(.center)
-                Text("The first playable slice focuses on exploration, domain choices, and turn-based combat.")
-                    .font(.system(size: 15, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+    private enum Page {case home, intro, pick, settings}
+    @State private var page = Page.home
+    @State private var choices:[PartyMember] = []
+    @State private var selected:PartyMember?
+    @State private var replaceSave = false
+    @AppStorage("masterhood.trail") private var trail = false
+    @AppStorage("masterhood.speed") private var speed = 1.0
 
-            Button("Start") {
-                game.startGame()
+    private func begin(_ hero:PartyMember) {
+        page = .home
+        selected = nil
+        game.startGame(leader:hero)
+    }
+    private func choose() {
+        choices = GameState.draft()
+        selected = choices.first
+        page = .pick
+    }
+    private var titleScreen:some View {
+        VStack(spacing:14) {
+            switch page {
+            case .home:
+                if let region = game.savedRegion {
+                    Button("Continue · " + region) {game.resumeGame()}.buttonStyle(PrimaryButtonStyle())
+                }
+                Button("Start") {page = .intro}.buttonStyle(PrimaryButtonStyle())
+                Button {page = .settings} label: {Label("Settings",systemImage:"gearshape").frame(maxWidth:.infinity)}
+                    .buttonStyle(.bordered).controlSize(.large)
+            case .intro:
+                card {
+                    HStack {
+                        Text("The road to Old Pass").font(.title2.bold())
+                        Spacer(); Button("Skip") {choose()}
+                    }
+                    Text("The lamps of Old Pass have gone dark. Beyond the flooded halls, the Warden guards the last gate.")
+                    Text("Lead three travelers through the ruins. Follow the trails, solve riddles and battle sentries for new skills. Train each traveler to master one of six disciplines.")
+                }
+                Button("Choose a leader") {choose()}.buttonStyle(PrimaryButtonStyle())
+            case .pick:
+                Text("Choose your leader").font(.title.bold())
+                Text("Tap a hero to compare automatic attacks and preview skills. Choose below when ready.").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(choices) { hero in heroRow(hero) }
+                if let hero = selected {profile(hero)}
+            case .settings:
+                card {
+                    Text("Settings").font(.title.bold())
+                    Toggle("Show the gold trail",isOn:$trail)
+                    Text("Follow a route to the next gate or boss.").font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    Text("Walking speed")
+                    Picker("Walking speed",selection:$speed) {
+                        Text("Relaxed").tag(0.75);Text("Normal").tag(1.0);Text("Fast").tag(1.25)
+                    }.pickerStyle(.segmented)
+                }
             }
-            .buttonStyle(PrimaryButtonStyle())
+            if page != .home {
+                Button("Back to menu") {page = .home;selected = nil}.buttonStyle(.bordered).controlSize(.large)
+            }
+        }.confirmationDialog("Replace your saved game?",isPresented:$replaceSave,titleVisibility:.visible) {
+            Button("Replace save and start",role:.destructive) {if let hero = selected {begin(hero)}}
+            Button("Keep current save",role:.cancel) {}
+        } message: {Text("Starting with \(selected?.name ?? "this leader") replaces your current journey. This cannot be undone.")}
+    }
+    private func role(_ hero:PartyMember) -> (String,String) {
+        switch hero.name {
+        case "Ellio": return ("Striker", "Hits hardest on automatic attacks. Shield the front line between swings. Neither skill heals lost HP.")
+        case "Rowan": return ("Protector", "Gives more guard than Ellio but deals less damage. Protect a vulnerable ally before a big hit.")
+        case "Lilas": return ("Healer", "Can heal, hit a group or replenish supplies. Rely on Ellio for heavy single-target damage.")
+        case "Iris": return ("Battle mage", "Combines group damage with healing and hits harder automatically than Lilas. Gives up the supply skill.")
+        case "Guide": return ("Disruptor", "Attacks often and can delay a dangerous enemy. Starts with one skill and room to equip another.")
+        default: return ("Field engineer", "Trades some automatic damage for supplies and control. Delay an attacker to buy time for a heal.")
         }
     }
-
-    private var explorationScreen: some View {
-        VStack(spacing: 14) {
+    private func heroRow(_ hero:PartyMember) -> some View {
+        let unit = Tactics.fighter(hero,at:GameState.lineup(hero).slot)
+        let active = selected?.id == hero.id
+        return Button {selected = hero} label: {
+            HStack(spacing:10) {
+                HeroPixel(index:HeroPixel.portrait(hero.name)).frame(width:42,height:42)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(hero.name + " · " + role(hero).0).bold()
+                    Text("\(unit.hp) HP  ·  \(unit.power) damage every \(unit.period) turns").font(.subheadline).monospacedDigit()
+                }
+                Spacer(minLength:0)
+                Image(systemName:active ? "checkmark.circle.fill" : "circle").foregroundStyle(active ? Color.mint : Color.secondary)
+            }.multilineTextAlignment(.leading).padding(12)
+                .background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
+                .overlay(RoundedRectangle(cornerRadius:16).stroke(active ? Color.mint : Color.clear,lineWidth:2))
+        }.buttonStyle(.plain).accessibilityValue(active ? "Previewing" : "Preview")
+    }
+    private func profile(_ hero:PartyMember) -> some View {
+        let lineup = GameState.lineup(hero)
+        let names = lineup.party.filter {$0.id != hero.id}.map { $0.name }.joined(separator:" and ")
+        return VStack(spacing:14) {
             card {
-                Text(game.mapLayer.title)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text(game.mapLayer.flavor)
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
+                Text("Leading with " + hero.name).font(.title3.bold())
+                Text(role(hero).1)
+                Text("Companions: " + names).font(.subheadline.bold()).foregroundStyle(.mint)
+                Divider()
+                Text("Starting skills · \(hero.equippedCards.count)/\(hero.cardSlots) equipped").font(.headline)
+                Text("Play one ready skill before automatic attacks. Each play costs one turn.").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(hero.equippedCards) { skill in
+                    let move = MoveCard(skill.effect,lineup.slot,hero)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(skill.effect.title).bold().foregroundStyle(.mint)
+                        Text(move.previewText).font(.subheadline)
+                    }.padding(.vertical,3)
+                }
             }
-
-            partyRow
-
             card {
-                Text("Current Path")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text("Move through a tiny fogged map and trigger an encounter.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
+                Text("Domain levels").font(.headline)
+                Text("Your active hero adds the matching level to encounter rolls. You can switch heroes while exploring.").font(.subheadline)
+                ForEach(Domain.allCases) { domain in
+                    HStack {
+                        Text(domain.title);Spacer()
+                        Text("\(hero.value(for:domain))/10").monospacedDigit().bold()
+                    }.font(.subheadline)
+                }
             }
-
-            Button("Find an Encounter") {
-                game.pickEncounter()
-            }
-            .buttonStyle(PrimaryButtonStyle())
-
-            Button("Push Deeper") {
-                game.advanceMapLayer()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Manage Cards") {
-                game.openCardManager()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Set Up Camp") {
-                game.openCamp()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button("Switch Active Character") {
-                game.switchMember()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-        }
+            Button("Choose " + hero.name) {
+                if game.hasSaveData {replaceSave = true} else {begin(hero)}
+            }.buttonStyle(PrimaryButtonStyle())
+        }.fixedSize(horizontal:false,vertical:true)
     }
 
     private var campScreen: some View {
@@ -190,104 +277,6 @@ struct ContentView: View {
         }
     }
 
-    private var cardsScreen: some View {
-        VStack(spacing: 14) {
-            card {
-                Text("Card Manager")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text("Equip cards to the active character. Scholarship raises the slot limit.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-            }
-
-            partyRow
-
-            card {
-                let member = game.party[game.selectedMemberIndex]
-                Text(member.name)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                Text("Slots: \(member.equippedCards.count)/\(member.cardSlots)")
-                    .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(.secondary)
-
-                if member.equippedCards.isEmpty {
-                    Text("No cards equipped.")
-                        .font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(member.equippedCards) { card in
-                            Button {
-                                game.unequipCard(card)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(card.effect.title)
-                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        Text(card.effect.blurb)
-                                            .font(.system(size: 13, design: .rounded))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text("Unequip")
-                                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(ChoiceButtonStyle())
-                        }
-                    }
-                }
-            }
-
-            card {
-                Text("Card Stash")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                if game.cardStash.isEmpty {
-                    Text("No spare cards yet.")
-                        .font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(game.cardStash) { card in
-                            Button {
-                                game.equipCard(card)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(card.effect.title)
-                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        Text("\(card.effect.domain.title): \(card.effect.blurb)")
-                                            .font(.system(size: 13, design: .rounded))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text("Equip")
-                                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(ChoiceButtonStyle())
-                            .disabled(game.party[game.selectedMemberIndex].equippedCards.count >= game.party[game.selectedMemberIndex].cardSlots)
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button("Back to Explore") {
-                    game.continueExploring()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-
-                Button("Next Member") {
-                    game.switchMember()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-        }
-    }
-
     private var interactionScreen: some View {
         VStack(spacing: 14) {
             if let encounter = game.currentEncounter {
@@ -315,123 +304,6 @@ struct ContentView: View {
                     }
                     .buttonStyle(ChoiceButtonStyle())
                 }
-            }
-        }
-    }
-
-    private var combatScreen: some View {
-        VStack(spacing: 14) {
-            card {
-                Text("Turn-Based Combat")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Use the active character's domain strengths to survive the fight.")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 15, design: .rounded))
-                    .padding(.top, 4)
-            }
-            .animation(.easeInOut, value: game.combatPhase)
-
-            if let enemy = game.currentEnemy {
-                card {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(enemy.name)
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundStyle(.red)
-                            HStack {
-                                Text("HP")
-                                ProgressView(value: Double(max(0, game.enemyHP)), total: Double(enemy.hp))
-                                    .progressViewStyle(LinearProgressViewStyle(tint: .red))
-                                    .frame(width: 120)
-                                Text("\(max(0, game.enemyHP))/\(enemy.hp)")
-                            }
-                            Text("Weak to \(enemy.weakness.title)")
-                                .font(.system(size: 14, design: .rounded))
-                                .foregroundStyle(.yellow)
-                                .bold()
-                        }
-                        Spacer()
-                    }
-                }
-            }
-
-            card {
-                ScrollView {
-                    Text(game.combatLog)
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                }
-                .frame(height: 100)
-                if game.showDamagePopup {
-                    Text("-\(game.lastDamage)")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(.red)
-                        .transition(.scale.combined(with: .opacity))
-                }
-                HStack {
-                    Text("Party HP: \(max(0, game.partyHP))/24")
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("Supplies: \(game.supplyCharges)")
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if !game.activeMember.equippedCards.isEmpty {
-                VStack(spacing: 10) {
-                    Text("Active: \(game.activeMember.name)")
-                        .font(.headline)
-                        .foregroundStyle(.cyan)
-                        .padding(.bottom, 4)
-                    ForEach(game.activeMember.equippedCards) { card in
-                        Button {
-                            game.playCard(card)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(card.effect.title)
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                Text("\(card.effect.domain.title): \(card.effect.blurb)")
-                                    .font(.system(size: 13, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(ChoiceButtonStyle())
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button("Attack") {
-                    game.attackEnemy()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-
-                Button("Defend") {
-                    game.defend()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-
-            Button("Use Supply") {
-                game.useSupply()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(game.supplyCharges == 0)
-
-            Button("Switch Character") {
-                game.switchMember()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            if game.combatPhase == .victory || game.combatPhase == .defeat {
-                Button("Resolve Fight") {
-                    game.applyProgression()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .transition(.scale.combined(with: .opacity))
             }
         }
     }
@@ -569,7 +441,7 @@ struct ContentView: View {
             }
 
             Button("Begin New Run") {
-                game.startGame()
+                game.saveAndExit();page = .intro
             }
             .buttonStyle(PrimaryButtonStyle())
         }
