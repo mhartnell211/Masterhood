@@ -10,7 +10,8 @@ struct WorldView: View {
     @State private var missed = false
     @State private var atlas = false
     @State private var route:[Int:Int] = [:]
-    @State private var guide = false
+    @AppStorage("masterhood.trail") private var guide = false
+    @AppStorage("masterhood.speed") private var speed = 1.0
     @State private var walk:CGFloat = 0
     private var destination:String {
         switch game.mapLayer {
@@ -84,7 +85,7 @@ struct WorldView: View {
             guard drag != .zero else { return }
             let len = hypot(stick.width,stick.height)
             guard len > 4 else { return }
-            let factor = CGFloat(dt)*6.2*(len-4)/(34*len)
+            let factor = CGFloat(dt)*CGFloat(speed)*6.2*(len-4)/(34*len)
             game.position = game.field.moved(game.position, CGSize(width:stick.width*factor,height:stick.height*factor))
             stridePhase += dt*13
         }.onChange(of:drag) { _,v in if v == .zero {game.saveGame()} }
@@ -191,7 +192,7 @@ struct WorldView: View {
             }
             if !atlas {actors(u,x,y)}
             Ellipse().fill(.black.opacity(0.48)).frame(width:u,height:u*0.37).position(x:x+p.x*u,y:y+p.y*u)
-            HeroPixel(index:game.selectedMemberIndex).frame(width:max(17,u*1.1),height:max(17,u*1.1))
+            HeroPixel(index:HeroPixel.portrait(game.activeMember.name)).frame(width:max(17,u*1.1),height:max(17,u*1.1))
                 .scaleEffect(x:drag.width < 0 ? -1 : 1,y:1)
                 .position(x:x+p.x*u,y:y+p.y*u-u*0.45-CGFloat(abs(sin(stridePhase)))*3)
         }.frame(width:size.width,height:size.height,alignment:.topLeading)
@@ -205,11 +206,14 @@ struct WorldView: View {
     }
 }
 struct HeroPixel: View {
+    static func portrait(_ name:String) -> Int {
+        ["Ellio","Lilas","Guide","Rowan","Iris","Flint"].firstIndex(of:name) ?? 0
+    }
     let index: Int
     var body: some View {
         Canvas { ctx,size in
             let rows = [".....kkkkkk.....","....khhhhwhk....","...khhhwhhhhk...","..khhhhhhhhhhk..","..khhsssssshhk..","...kskssssksk...","...kssssssssk...","....kssssssk....","...kcccyyccck...","..kskccccccksk..","..kskccwwccksk..","...kcccyyccck...","..kcckkkkkkcck..","..kkkbbkkbbkkk..","....kkk..kkk...."]
-            let palette: [Character:Color] = ["k":.black,"h":[Color.orange,.purple,.teal][index%3],"s":Color(red:1,green:0.77,blue:0.53),"c":[Color.red,.indigo,.green][index%3],"y":.yellow,"w":.white,"b":.brown]
+            let palette: [Character:Color] = ["k":.black,"h":[Color.orange,.purple,.teal,.red,.cyan,.yellow][index%6],"s":Color(red:1,green:0.77,blue:0.53),"c":[Color.red,.indigo,.green,.brown,.blue,.gray][index%6],"y":.yellow,"w":.white,"b":.brown]
             let u = size.width / 16
             for (y,row) in rows.enumerated() {
                 for (x,key) in row.enumerated() {

@@ -78,3 +78,30 @@ let progressData = try JSONEncoder().encode(record)
 let progressCopy = try JSONDecoder().decode(ExplorationProgress.self,from:progressData)
 precondition(progressCopy.defeated.contains("guard") && progressCopy.claimed.contains("guard") && progressCopy.lit["vale"] == 3)
 print("Patrol, contact, riddle, victory and treasure persistence passed")
+func checkMenu() {
+    let defaults = UserDefaults.standard, key = "masterhood.save.v2"
+    let previous = defaults.data(forKey:key)
+    defer { defaults.set(previous,forKey:key) }
+    defaults.removeObject(forKey:key)
+    let fresh = GameState()
+    precondition(fresh.screen == .title && fresh.savedRegion == nil)
+    for _ in 0..<20 {
+        let draft = GameState.draft()
+        precondition(draft.count == 3 && Set(draft.map { $0.name }).count == 3)
+        for hero in draft {
+            fresh.startGame(leader:hero)
+            precondition(fresh.activeMember.name == hero.name && Set(fresh.party.map { $0.name }).count == 3)
+            fresh.saveAndExit()
+            precondition(fresh.screen == .title && fresh.savedRegion != nil)
+            let before = defaults.data(forKey:key)
+            _ = GameState.draft();fresh.saveGame()
+            precondition(defaults.data(forKey:key) == before)
+            let loaded = GameState()
+            precondition(loaded.screen == .title && loaded.savedRegion != nil)
+            loaded.resumeGame()
+            precondition(loaded.screen == .exploration && loaded.activeMember.id == hero.id)
+        }
+    }
+}
+checkMenu()
+print("Title, three unique choices, safe draft and Continue passed")

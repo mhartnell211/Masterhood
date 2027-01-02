@@ -26,7 +26,7 @@ private struct HeroCard:View {
         let tint:Color = [Color.orange,.purple,.mint][unit.hero]
         return VStack(spacing:3) {
             Text(unit.name).font(.headline.bold())
-            HeroPixel(index:unit.hero).frame(width:43,height:43).shadow(color:tint,radius:6)
+            HeroPixel(index:HeroPixel.portrait(unit.name)).frame(width:43,height:43).shadow(color:tint,radius:6)
             Text("♥ \(unit.hp)   ⚔ \(unit.power)   ◆ \(unit.shield)").font(.caption.bold())
             Text(unit.hp == 0 ? "Down" : unit.clock == 1 ? "Attacks now" : "In \(unit.clock) turns").font(.caption2.bold()).foregroundStyle(.yellow)
             Divider()
@@ -60,7 +60,7 @@ struct BattleView:View {
             return c.friendly ? "Tap a gold hero to help them." : "Tap a gold enemy to preview the hit."
         }
         if moving != nil {return "Tap a gold position to move for free."}
-        if fight.beat == 0 && fight.hand.first?.effect == .shadowSlip {return "Tap Guide, then Shadow Slip to stop Wisp."}
+        if fight.beat == 0, let first = fight.hand.first, first.effect == .shadowSlip {return "Tap \(game.party[first.owner].name), then Shadow Slip to stop Wisp."}
         return fight.hand.isEmpty ? "No cards equipped. Wait to let your heroes attack." : "Tap a hero. ● means a skill is ready."
     }
     private var forecast:String {
@@ -97,7 +97,7 @@ struct BattleView:View {
                 if alive {
                     Text(unit.name).font(.caption.bold())
                     if enemy {Image(systemName:symbol).foregroundStyle(tint).frame(height:26)}
-                    else {HeroPixel(index:unit.hero).frame(width:26,height:26)}
+                    else {HeroPixel(index:HeroPixel.portrait(unit.name)).frame(width:26,height:26)}
                     Text("♥ \(unit.hp)  ⚔ \(unit.power)" + (unit.shield > 0 ? " ◆\(unit.shield)" : "")).font(.caption.bold()).monospacedDigit()
                     Text(unit.clock == 1 ? "Hits now" : "In \(unit.clock)").font(.caption2.bold()).monospacedDigit()
                         .foregroundStyle(unit.clock == 1 ? Color.black : tint)

@@ -90,9 +90,7 @@ final class GameState: ObservableObject {
     ) {
         self.rollValue = roll
         self.coinFlipValue = coinFlip
-        if loadSavedGame, let snapshot = Self.loadSnapshot() {
-            restore(from: snapshot)
-        }
+        if loadSavedGame { refreshSave() }
     }
 
     private let encounterByLayer: [MapLayer: [EncounterNode]] = [
@@ -364,10 +362,38 @@ final class GameState: ObservableObject {
         pendingDomainGain = nil
         continueExploring()
     }
-    func startGame() {
+    @Published private(set) var savedRegion:String?
+    var hasSaveData:Bool { UserDefaults.standard.data(forKey:Self.saveKey) != nil }
+    private func refreshSave() {
+        savedRegion = Self.loadSnapshot()?.mapLayer.title
+    }
+    func saveAndExit() {
+        persist()
+        refreshSave()
+        screen = .title
+    }
+    func resumeGame() {
+        guard let saved = Self.loadSnapshot() else { savedRegion = nil; return }
+        dialogue = nil
+        restore(from:saved)
+    }
+    static func draft() -> [PartyMember] {
+        let extra = [
+            PartyMember(name:"Rowan",domains:[.leadership:5,.warfare:3,.deception:1],equippedCards:[Card(effect:.shieldChant),Card(effect:.bladeBurst)],masterDomain:nil),
+            PartyMember(name:"Iris",domains:[.enchantment:5,.scholarship:3,.leadership:1],equippedCards:[Card(effect:.arcanePulse),Card(effect:.fieldMend)],masterDomain:nil),
+            PartyMember(name:"Flint",domains:[.craftsmanship:5,.deception:3,.warfare:1],equippedCards:[Card(effect:.tinkersEdge),Card(effect:.shadowSlip)],masterDomain:nil)
+        ]
+        return Array((startingParty + extra).shuffled().prefix(3))
+    }
+    func startGame(leader:PartyMember? = nil) {
         progress = ExplorationProgress();dialogue = nil;locations = [:]; battle = nil; selectedMemberIndex = 0
         position = CGPoint(x:24.5,y:33.5)
         party = Self.startingParty
+        if let hero = leader {
+            let slot = ["Rowan":0,"Iris":1,"Flint":2][hero.name] ?? party.firstIndex(where:{$0.name == hero.name}) ?? 0
+            party[slot] = hero
+            selectedMemberIndex = slot
+        }
         cardStash = Self.startingCardStash
         mapLayer = .outerRuins
         currentEncounter = nil
@@ -555,6 +581,7 @@ final class GameState: ObservableObject {
     }
 
     func clearSave() {
+        savedRegion = nil
         UserDefaults.standard.removeObject(forKey: Self.saveKey)
     }
 
@@ -598,6 +625,7 @@ final class GameState: ObservableObject {
     }
 
     private func persist() {
+        guard screen != .title else {return}
         var snapshot = GameSnapshot(
             screen: screen,
             selectedMemberIndex: selectedMemberIndex,
@@ -631,7 +659,10 @@ final class GameState: ObservableObject {
 
     private static func loadSnapshot() -> GameSnapshot? {
         guard let data = UserDefaults.standard.data(forKey: saveKey) else { return nil }
-        return try? JSONDecoder().decode(GameSnapshot.self, from: data)
+        guard let snapshot = try? JSONDecoder().decode(GameSnapshot.self, from: data),
+              snapshot.screen != .title, snapshot.party.count == 3,
+              snapshot.party.indices.contains(snapshot.selectedMemberIndex) else {return nil}
+        return snapshot
     }
 
     private func restore(from snapshot: GameSnapshot) {

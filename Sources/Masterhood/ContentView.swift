@@ -23,7 +23,7 @@ struct ContentView: View {
                             }
                         }
                         Spacer()
-                        Button("Save & Title") { game.saveGame(); paused = true }
+                        Button("Save & Title") { page = .home; game.saveAndExit() }
                     }
                     .buttonStyle(.bordered).controlSize(.large).tint(.mint).padding(.horizontal).zIndex(3)
                 }
@@ -34,7 +34,7 @@ struct ContentView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 16) {
-                            if game.screen != .combat && game.screen != .cards {header}
+                            if game.screen != .combat && game.screen != .cards && (game.screen != .title || page == .home || page == .intro) {header}
                             switch game.screen {
                             case .title: titleScreen
                             case .cards: FormationView()
@@ -47,7 +47,7 @@ struct ContentView: View {
                             case .exploration: EmptyView()
                             }
                         }.padding()
-                    }.id(game.screen.rawValue)
+                    }.id(game.screen.rawValue + String(describing:page))
                 }
             }
         }
@@ -56,17 +56,8 @@ struct ContentView: View {
             Button("Leave for map", role: .destructive) { game.returnToMap() }
             Button("Stay", role: .cancel) {}
         }
-        .fullScreenCover(isPresented: $paused) {
-            VStack(spacing: 24) {
-                openingArt
-                Text("Masterhood").font(.largeTitle.bold())
-                Text("Saved · " + game.mapLayer.title)
-                Button("Resume") { paused = false }.buttonStyle(.borderedProminent)
-            }.preferredColorScheme(.dark)
-        }
     }
 
-    @State private var paused = false
     @State private var confirmExit = false
 
     private var openingArt: some View {
@@ -83,7 +74,7 @@ struct ContentView: View {
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .shadow(color: .purple.opacity(0.8), radius: 5, x: 0, y: 3)
-            Text(game.message)
+            Text(game.screen == .title ? "The Ruins of Old Pass" : game.message)
                 .font(.system(size: 15, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -92,23 +83,85 @@ struct ContentView: View {
         .padding(.top, 8)
     }
 
-    private var titleScreen: some View {
-        VStack(spacing: 18) {
-            card {
-                Text("A party adventure about mastering six domains and surviving the ruins.")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .multilineTextAlignment(.center)
-                Text("Drag the stick to walk. Tap Map for an overview. Seek orange flames for combat, diamonds for mysteries and tents for camp.")
-                    .font(.system(size: 15, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+    private enum Page {case home, intro, pick, settings}
+    @State private var page = Page.home
+    @State private var choices:[PartyMember] = []
+    @State private var selected:PartyMember?
+    @State private var replaceSave = false
+    @AppStorage("masterhood.trail") private var trail = false
+    @AppStorage("masterhood.speed") private var speed = 1.0
 
-            Button("Start") {
-                game.startGame()
+    private func begin(_ hero:PartyMember) {
+        page = .home
+        selected = nil
+        game.startGame(leader:hero)
+    }
+    private func choose() {
+        choices = GameState.draft()
+        page = .pick
+    }
+    private var titleScreen:some View {
+        VStack(spacing:14) {
+            switch page {
+            case .home:
+                if let region = game.savedRegion {
+                    Button("Continue · " + region) {game.resumeGame()}.buttonStyle(PrimaryButtonStyle())
+                }
+                Button("Start") {page = .intro}.buttonStyle(PrimaryButtonStyle())
+                Button {page = .settings} label: {Label("Settings",systemImage:"gearshape").frame(maxWidth:.infinity)}
+                    .buttonStyle(.bordered).controlSize(.large)
+            case .intro:
+                card {
+                    HStack {
+                        Text("The road to Old Pass").font(.title2.bold())
+                        Spacer(); Button("Skip") {choose()}
+                    }
+                    Text("The lamps of Old Pass have gone dark. Beyond the flooded halls, the Warden guards the last gate.")
+                    Text("Lead three travelers through the ruins. Follow the trails, solve riddles and battle sentries for new skills. Train each traveler to master one of six disciplines.")
+                }
+                Button("Choose a leader") {choose()}.buttonStyle(PrimaryButtonStyle())
+            case .pick:
+                Text("Choose your leader").font(.title.bold())
+                Text("Two companions will join you.").foregroundStyle(.secondary)
+                ForEach(choices) { hero in
+                    Button {
+                        if game.hasSaveData {selected = hero; replaceSave = true}
+                        else {begin(hero)}
+                    } label: {heroRow(hero)}.buttonStyle(.plain)
+                }
+            case .settings:
+                card {
+                    Text("Settings").font(.title.bold())
+                    Toggle("Show the gold trail",isOn:$trail)
+                    Text("Follow a route to the next gate or boss.").font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    Text("Walking speed")
+                    Picker("Walking speed",selection:$speed) {
+                        Text("Relaxed").tag(0.75);Text("Normal").tag(1.0);Text("Fast").tag(1.25)
+                    }.pickerStyle(.segmented)
+                }
             }
-            .buttonStyle(PrimaryButtonStyle())
-        }
+            if page != .home {
+                Button("Back to menu") {page = .home;selected = nil}.buttonStyle(.bordered).controlSize(.large)
+            }
+        }.confirmationDialog("Replace your saved game?",isPresented:$replaceSave,titleVisibility:.visible) {
+            Button("Replace save and start",role:.destructive) {if let hero = selected {begin(hero)}}
+            Button("Keep current save",role:.cancel) {selected = nil}
+        } message: {Text("Starting with \(selected?.name ?? "this leader") replaces your current journey. This cannot be undone.")}
+    }
+    private func heroRow(_ hero:PartyMember) -> some View {
+        let skill = hero.domains.max { $0.value < $1.value }
+        return card {
+            HStack(spacing:12) {
+                HeroPixel(index:HeroPixel.portrait(hero.name)).frame(width:54,height:54)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(hero.name).font(.title3.bold())
+                    if let skill {Text("\(skill.key.title) · \(skill.value)").font(.subheadline.bold()).foregroundStyle(.mint)}
+                    Text(hero.equippedCards.map { $0.effect.title }.joined(separator:" · ")).font(.caption).fixedSize(horizontal:false,vertical:true)
+                }
+                Spacer();Image(systemName:"chevron.right").foregroundStyle(.secondary)
+            }.multilineTextAlignment(.leading)
+        }.contentShape(Rectangle())
     }
 
     private var campScreen: some View {
@@ -343,7 +396,7 @@ struct ContentView: View {
             }
 
             Button("Begin New Run") {
-                game.startGame()
+                game.saveAndExit();page = .intro
             }
             .buttonStyle(PrimaryButtonStyle())
         }
