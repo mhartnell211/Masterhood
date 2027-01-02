@@ -6,6 +6,8 @@ struct WorldView: View {
     @GestureState private var drag = CGSize.zero
     @State private var last = Date()
     @State private var stridePhase = 0.0
+    @State private var showRiddle = false
+    @State private var missed = false
     @State private var atlas = false
     @State private var route:[Int:Int] = [:]
     @State private var guide = false
@@ -25,7 +27,7 @@ struct WorldView: View {
         case "Gate": return "Enter " + destination
         case "Boss": return "Face Warden"
         case "Local": return "Talk to " + game.localName
-        case "Amber","Blue","Rose": return "Light " + s.kind
+        case "Amber","Blue","Rose": return "Riddle"
         case "Hoard","Vault": return "Open chest"
         case "Warp": return "Take portal"
         case "Rune": return "Read rune"
@@ -61,7 +63,12 @@ struct WorldView: View {
                 Spacer()
                 VStack(spacing:8) {
                     Button {game.switchMember()} label:{ Label(game.activeMember.name,systemImage:"arrow.left.arrow.right") }
-                    Button(action) {game.interact()}
+                    Button(action) {
+                        let kind = game.nearby?.kind ?? ""
+                        if kind == "Local" || game.order.contains(kind) || (kind == "Vault" && game.lights < 3) {
+                            missed = false; showRiddle = true
+                        } else {game.interact()}
+                    }
                         .buttonStyle(.borderedProminent).tint(.teal).disabled(game.nearby == nil || atlas || action == "Collected" || action == "Pack full").lineLimit(1).minimumScaleFactor(0.7)
                 }.buttonStyle(.bordered).controlSize(.large)
             }.padding(.horizontal,22).padding(.bottom,5)
@@ -71,7 +78,7 @@ struct WorldView: View {
         }.onReceive(clock) { now in
             let dt = min(0.05,max(0,now.timeIntervalSince(last)))
             last = now
-            guard !atlas, phase == .active, game.dialogue == nil, game.screen == .exploration else { return }
+            guard !showRiddle, !atlas, phase == .active, game.dialogue == nil, game.screen == .exploration else { return }
             walk += CGFloat(dt)*9
             game.tickGuards(CGFloat(dt))
             guard drag != .zero else { return }
@@ -81,10 +88,43 @@ struct WorldView: View {
             game.position = game.field.moved(game.position, CGSize(width:stick.width*factor,height:stick.height*factor))
             stridePhase += dt*13
         }.onChange(of:drag) { _,v in if v == .zero {game.saveGame()} }
+        .sheet(isPresented:$showRiddle) { riddleMenu }
         .alert(game.nearby?.kind == "Local" ? game.localName : game.mapLayer.title, isPresented: Binding(get:{game.dialogue != nil},set:{ if !$0 {game.dialogue = nil} })) {
             Button("Continue") {game.dialogue = nil}
         } message: {Text(game.dialogue ?? "")}
         .onChange(of:phase) { _,v in if v != .active {game.saveGame()} }
+    }
+    private var riddleMenu:some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing:18) {
+                    Image("Story" + game.localName).resizable().frame(width:80,height:80)
+                    Text(game.riddle).font(.title3).fixedSize(horizontal:false,vertical:true)
+                    if game.lights == 3 {
+                        Label("Solved",systemImage:"checkmark.circle.fill").foregroundStyle(.mint)
+                        if let vault = game.field.sites.first(where: {$0.kind == "Vault"}) {
+                            Text(game.opened(vault) ? "Treasure collected." : "The chest between the lamps is unlocked.")
+                        }
+                    } else {
+                        Text("Choose color \(game.lights+1) of 3").font(.headline)
+                        if missed {Text("Not quite. Try again from the first clue.").foregroundStyle(.orange)}
+                        ForEach(["Amber","Blue","Rose"],id:\.self) { color in
+                            Button {
+                                let region = game.field.name, order = game.order
+                                missed = game.progress.light(color,in:region,order:order) == 0
+                                game.saveGame()
+                            } label: {
+                                HStack {
+                                    Image("Story"+color).resizable().frame(width:44,height:44)
+                                    Text(color);Spacer()
+                                }.padding(.horizontal,10).frame(minHeight:52)
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                }.padding().multilineTextAlignment(.center)
+            }.navigationTitle("\(game.localName)’s riddle").navigationBarTitleDisplayMode(.inline)
+            .toolbar {ToolbarItem(placement:.confirmationAction) {Button("Done") {showRiddle = false}}}
+        }
     }
     private var stick:CGSize {
         let f = max(1,hypot(drag.width,drag.height)/38)
