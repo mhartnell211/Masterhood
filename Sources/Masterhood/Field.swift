@@ -10,6 +10,13 @@ struct Field {
     let name:String
     let rows:[String]
     let sites:[Site]
+    var crossings:[Int] {
+        switch name {
+        case "Vale0": return [22*48+9,21*48+34]
+        case "Vale1": return [19*48+17,22*48+41]
+        default: return [21*48+6,23*48+27]
+        }
+    }
     func clear(_ p:CGPoint) -> Bool {
         for dx in [-0.23,0.23] { for dy in [-0.16,0.16] {
             let x = Int(floor(p.x+CGFloat(dx))), y = Int(floor(p.y+CGFloat(dy)))
@@ -27,5 +34,25 @@ struct Field {
             if clear(y) { p = y }
         }
         return p
+    }
+}
+
+extension Field {
+    func restored(_ saved:CGPoint?) -> CGPoint {
+        if let p = saved, p.x >= 0, p.y >= 0, p.x < 48, p.y < 40, clear(p) {return p}
+        return CGPoint(x:24.5,y:33.5)
+    }
+    // Work backwards from the destination so hints follow real crossings, not a straight line over water.
+    func trail(to goal:Site) -> [Int:Int] {
+        let terrain = rows.flatMap { Array($0.utf8) }
+        var next = [goal.id:goal.id], queue = [goal.id], cursor = 0
+        while cursor < queue.count {
+            let id = queue[cursor]; cursor += 1
+            for n in [id-48,id+48,id-1,id+1] where terrain.indices.contains(n) && next[n] == nil {
+                guard abs(n%48-id%48) <= 1, [46,58,61].contains(terrain[n]) else {continue}
+                next[n] = id; queue.append(n)
+            }
+        }
+        return next
     }
 }

@@ -86,6 +86,11 @@ struct BattleView:View {
         let valid = card.map { $0.friendly != enemy && alive } ?? (!enemy && (alive || moving != nil))
         let glow = valid && (moving != nil || card != nil)
         let tint:Color = enemy ? .pink : .mint
+        let attackers = enemy ? fight.allies : fight.foes
+        let threatened = alive && attackers.indices.contains { n in
+            attackers[n].hp > 0 && attackers[n].clock == 1 && fight.target(n,in:team) == index
+        }
+        let outline:Color = glow ? .yellow : threatened ? .orange : tint.opacity(0.55)
         let symbol = unit.name == "Wisp" ? "flame.fill" : unit.name == "Briar" ? "leaf.fill" : "crown.fill"
         return Button { tap(index,enemy) } label: {
             VStack(spacing:2) {
@@ -93,12 +98,17 @@ struct BattleView:View {
                     Text(unit.name).font(.caption.bold())
                     if enemy {Image(systemName:symbol).foregroundStyle(tint).frame(height:26)}
                     else {HeroPixel(index:unit.hero).frame(width:26,height:26)}
-                    Text("♥\(unit.hp)  ⚔\(unit.power)" + (unit.shield > 0 ? " +\(unit.shield)" : "")).font(.caption.bold())
-                    Text(unit.clock == 1 ? "Hits now" : "In \(unit.clock)").font(.caption2.bold()).foregroundStyle(unit.clock == 1 ? Color.yellow : tint)
+                    Text("♥ \(unit.hp)  ⚔ \(unit.power)" + (unit.shield > 0 ? " ◆\(unit.shield)" : "")).font(.caption.bold()).monospacedDigit()
+                    Text(unit.clock == 1 ? "Hits now" : "In \(unit.clock)").font(.caption2.bold()).monospacedDigit()
+                        .foregroundStyle(unit.clock == 1 ? Color.black : tint)
+                        .padding(.horizontal,6).background(unit.clock == 1 ? Color.yellow : Color.clear,in:Capsule())
                 } else {Text(glow ? "Move here" : "—").font(.caption)}
-            }.lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth:.infinity,minHeight:84)
-            .background(tint.opacity(alive ? 0.15 : 0.04),in:RoundedRectangle(cornerRadius:12))
-            .overlay(RoundedRectangle(cornerRadius:12).stroke(glow ? Color.yellow : tint.opacity(0.4),lineWidth:glow ? 2 : 1))
+            }.lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth:.infinity,minHeight:88)
+            .background(.black.opacity(alive ? 0.74 : 0.25),in:RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).stroke(outline,lineWidth:glow || threatened ? 2 : 1))
+            .overlay(alignment:.trailing) {
+                if threatened && !glow {Image(systemName:"scope").font(.caption.bold()).foregroundStyle(.orange).padding(3).background(.black,in:Circle())}
+            }
             .contentShape(Rectangle())
         }.disabled(!valid || pending != nil).opacity(card != nil && !valid ? 0.55 : 1)
     }
@@ -114,10 +124,16 @@ struct BattleView:View {
             HStack {
                 Text("YOUR PARTY").foregroundStyle(.mint);Spacer();Text("Turn \(fight.beat+1)");Spacer();Text("ENEMIES").foregroundStyle(.pink)
             }.font(.caption.bold())
-            lane(0);lane(2)
-            Text("Rear   •   Front     ↔     Front   •   Rear").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing:0) {
+                Text("Rear").frame(maxWidth:.infinity);Text("Front").frame(maxWidth:.infinity)
+                Spacer().frame(width:20)
+                Text("Front").frame(maxWidth:.infinity);Text("Rear").frame(maxWidth:.infinity)
+            }.font(.caption2.bold()).foregroundStyle(.secondary)
+            VStack(spacing:8) {lane(0);lane(2)}.padding(6).background {
+                Image(game.field.name).resizable().scaledToFill().overlay(.black.opacity(0.32))
+            }.clipShape(RoundedRectangle(cornerRadius:16))
             Text(forecast).font(.caption.bold()).foregroundStyle(.yellow).multilineTextAlignment(.center)
-            if fight.beat > 0 { Text("Last: " + fight.log).font(.caption).foregroundStyle(.secondary) }
+
         }.frame(maxWidth:.infinity)
     }
     private var hand:some View {
@@ -202,11 +218,13 @@ struct BattleView:View {
         .sheet(isPresented:$help) {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
+                    if fight.beat > 0 {Text("Last turn").font(.headline);Text(fight.log)}
+                    Label("Expected target before your move",systemImage:"scope").foregroundStyle(.orange)
                     Text("How to fight").font(.title.bold())
                     Text("1. Tap a hero, choose a ready skill (●), then tap a gold target. Check the result and confirm. Cancel costs nothing.")
                     Text("2. Your card resolves first. Then every timer drops by one. Hits now means the unit attacks this turn. Enemies act before heroes.")
                     Text("3. Front fighters protect the rear from automatic attacks. If a lane empties, attacks cross over. Tap a hero, Move, then another position to move for free.")
-                    Text("♥ Health • ⚔ Attack • + Guard absorbs damage. Defeat all enemies before your party falls.")
+                    Text("♥ Health • ⚔ Attack • ◆ Guard absorbs damage. Defeat all enemies before your party falls.")
                     Text("Ready skills refresh when all are spent. Redraw costs a turn until charged (\(fight.charge)/3). Wait advances timers. Aid spends one supply to heal standing heroes.")
                     Button("Back to battle") {help = false}.buttonStyle(.borderedProminent)
                 }.padding()

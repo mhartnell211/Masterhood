@@ -40,3 +40,21 @@ var shield = Tactics(game.party,game.enemy,1)
 shield.hand = [MoveCard(.shieldChant,0,game.party[0])];shield.play(0,on:2)
 precondition(shield.allies[2].hp == 8 && shield.allies[2].shield == 2)
 print("Lanes, delay, guard, redraw and free swaps passed")
+for region in Field.regions {
+    let spawn = CGPoint(x:24.5,y:33.5)
+    precondition(region.restored(.zero) == spawn)
+    precondition(region.sites.filter { $0.kind == "Cache" }.count == 2)
+    let end = region.sites.first { $0.kind == "Gate" || $0.kind == "Boss" }!
+    let trail = region.trail(to:end)
+    for origin in region.sites.map({$0.id}) + [33*48+24] {
+        var n = origin, remaining = trail.count
+        while n != end.id {
+            let point = CGPoint(x:CGFloat(n%48)+0.5,y:CGFloat(n/48)+0.5)
+            precondition(region.restored(point) == point && region.clear(point))
+            let next = trail[n]!
+            precondition(abs(n%48-next%48)+abs(n/48-next/48) == 1 && remaining > 0)
+            n = next;remaining -= 1
+        }
+    }
+}
+print("All sites connect to their gate; saved position recovery passed")

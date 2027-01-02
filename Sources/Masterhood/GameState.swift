@@ -282,13 +282,18 @@ final class GameState: ObservableObject {
     var nearby:Site? {
         field.sites.filter { $0.distance(position) < 1.75 }.min { $0.distance(position) < $1.distance(position) }
     }
-    private func restorePosition() {
-        if let saved = locations[mapLayer.rawValue],field.clear(saved) {position = saved}
-        else {position = CGPoint(x:24.5,y:33.5)}
-    }
+    private func restorePosition() { position = field.restored(locations[mapLayer.rawValue]) }
+    // Namespaced discovery entries share the existing per-save location store.
+    private func cacheKey(_ site:Site) -> String { "cache.\(field.name).\(site.id)" }
+    func opened(_ site:Site) -> Bool {site.kind == "Cache" && locations[cacheKey(site)] != nil}
     func interact() {
         guard screen == .exploration, let site = nearby else {return}
         switch site.kind {
+        case "Cache":
+            guard !opened(site), supplyCharges < 3 else {return}
+            locations[cacheKey(site)] = position
+            supplyCharges += 1
+            persist()
         case "Rune": pickEncounter()
         case "Camp": openCamp()
         case "Gate": advanceMapLayer()
