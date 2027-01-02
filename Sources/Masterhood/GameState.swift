@@ -279,16 +279,63 @@ final class GameState: ObservableObject {
     @Published var battle: Tactics?
     private var locations: [String:CGPoint] = [:]
     var field:Field { Field.regions[MapLayer.allCases.firstIndex(of:mapLayer) ?? 0] }
+    @Published var progress = ExplorationProgress()
+    @Published var patrols:[Patrol] = []
+    @Published var dialogue:String?
+    var localName:String {mapLayer == .outerRuins ? "Pip" : mapLayer == .floodedHall ? "Ona" : "Venn"}
+    var order:[String] {
+        switch mapLayer {
+        case .outerRuins: return ["Amber","Blue","Rose"]
+        case .floodedHall: return ["Blue","Rose","Amber"]
+        case .innerSanctum: return ["Rose","Amber","Blue"]
+        }
+    }
+    var riddle:String {
+        let clues = ["Amber":"honey in a hive","Blue":"the deep sea","Rose":"a blushing cheek"]
+        let words = order.map {clues[$0] ?? $0}
+        return "\(localName): Three lamps just north of me unlock the chest. First, the color of \(words[0]). Then \(words[1]). Last, \(words[2])."
+    }
+    var lights:Int {progress.lit[field.name] ?? 0}
+    func key(_ site:Site) -> String {"\(field.name).\(site.id)"}
+    func resetGuards() {
+        patrols = field.sites.filter { $0.kind == "Hoard" && !progress.defeated.contains(key($0)) }.map { Patrol($0) }
+    }
+    func tickGuards(_ dt:CGFloat) {
+        guard screen == .exploration, dialogue == nil else {return}
+        var guards = patrols
+        for i in guards.indices {
+            if guards[i].tick(dt,player:position,field:field) {
+                progress.fighting = key(guards[i].home)
+                currentOption = nil;currentEncounter = nil
+                pendingDomainGain = DomainGain(memberIndex:selectedMemberIndex,domain:enemy.weakness)
+                beginCombat(enemy:enemy);return
+            }
+        }
+        patrols = guards
+    }
     var nearby:Site? {
         field.sites.filter { $0.distance(position) < 1.75 }.min { $0.distance(position) < $1.distance(position) }
     }
     private func restorePosition() { position = field.restored(locations[mapLayer.rawValue]) }
     // Namespaced discovery entries share the existing per-save location store.
-    private func cacheKey(_ site:Site) -> String { "cache.\(field.name).\(site.id)" }
-    func opened(_ site:Site) -> Bool {site.kind == "Cache" && locations[cacheKey(site)] != nil}
+    private func cacheKey(_ site:Site) -> String { "cache.\(field.name).\(Int(site.x)+48*Int(site.y))" }
+    func opened(_ site:Site) -> Bool {(site.kind == "Cache" && locations[cacheKey(site)] != nil) || progress.claimed.contains(key(site))}
     func interact() {
         guard screen == .exploration, let site = nearby else {return}
         switch site.kind {
+        case "Local": dialogue = lights == 3 ? "\(localName): The three lamps sing together. The chest between them is yours." : riddle
+        case "Amber", "Blue", "Rose":
+            let n = progress.light(site.kind,in:field.name,order:order)
+            dialogue = n == 0 ? "The lamps go dark. Ask \(localName) for the order." : n == 3 ? "The chest clicks open." : "\(site.kind) glows. \(n) of 3 lamps lit."
+            persist()
+        case "Hoard", "Vault":
+            if opened(site) {return}
+            if site.kind == "Vault" && lights < 3 {dialogue = "Three lamps hold the lock. Talk to \(localName) just south of here.";return}
+            if site.kind == "Hoard" && !progress.defeated.contains(key(site)) {dialogue = "The sentry carries the key. Get close to start a battle.";return}
+            let effect:CardEffect = site.kind == "Vault" ? .arcanePulse : (site.id % 2 == 0 ? .shieldChant : .shadowSlip)
+            cardStash.append(Card(effect:effect));progress.claimed.insert(key(site))
+            dialogue = "Found \(effect.title)! Equip it in Party & Deck."
+            persist()
         case "Cache":
             guard !opened(site), supplyCharges < 3 else {return}
             locations[cacheKey(site)] = position
@@ -318,7 +365,7 @@ final class GameState: ObservableObject {
         continueExploring()
     }
     func startGame() {
-        locations = [:]; battle = nil; selectedMemberIndex = 0
+        progress = ExplorationProgress();dialogue = nil;locations = [:]; battle = nil; selectedMemberIndex = 0
         position = CGPoint(x:24.5,y:33.5)
         party = Self.startingParty
         cardStash = Self.startingCardStash
@@ -419,6 +466,10 @@ final class GameState: ObservableObject {
         enemyHP = next.foes.reduce(0) { $0 + $1.hp }
         combatLog = next.log
         if next.won || next.lost {
+            if progress.fighting != nil {
+                progress.finish(next.won)
+                if !next.won {position = field.restored(nil)}
+            }
             combatPhase = next.won ? .victory : .defeat
             message = next.won ? "The line holds" : "The party regroups"
             rewardText = next.won ? "All fronts cleared in \(next.beat) beats." : "Defeated. Return to camp to prepare."
@@ -570,6 +621,7 @@ final class GameState: ObservableObject {
         )
 
         locations[mapLayer.rawValue] = position
+        snapshot.exploration = progress
         snapshot.locations = locations
         snapshot.battle = battle
         if let data = try? JSONEncoder().encode(snapshot) {
@@ -599,6 +651,7 @@ final class GameState: ObservableObject {
         rewardChoices = snapshot.rewardChoices
         pendingDomainGain = snapshot.pendingDomainGain
         supplyCharges = snapshot.supplyCharges
+        progress = snapshot.exploration
         locations = snapshot.locations
         mapLayer = snapshot.mapLayer
         restorePosition()

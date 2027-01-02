@@ -46,15 +46,35 @@ for region in Field.regions {
     precondition(region.sites.filter { $0.kind == "Cache" }.count == 2)
     let end = region.sites.first { $0.kind == "Gate" || $0.kind == "Boss" }!
     let trail = region.trail(to:end)
-    for origin in region.sites.map({$0.id}) + [33*48+24] {
+    for origin in region.sites.map({$0.id}) + [33*72+24] {
         var n = origin, remaining = trail.count
         while n != end.id {
-            let point = CGPoint(x:CGFloat(n%48)+0.5,y:CGFloat(n/48)+0.5)
+            let point = CGPoint(x:CGFloat(n%72)+0.5,y:CGFloat(n/72)+0.5)
             precondition(region.restored(point) == point && region.clear(point))
             let next = trail[n]!
-            precondition(abs(n%48-next%48)+abs(n/48-next/48) == 1 && remaining > 0)
+            precondition(abs(n%72-next%72)+abs(n/72-next/72) == 1 && remaining > 0)
             n = next;remaining -= 1
         }
     }
 }
 print("All sites connect to their gate; saved position recovery passed")
+for region in Field.regions {
+    for home in region.sites where home.kind == "Hoard" {
+        var sentry = Patrol(home)
+        for _ in 0..<600 {
+            _ = sentry.tick(0.02,player:.zero,field:region)
+            precondition(region.clear(sentry.point))
+        }
+        let contact = sentry.point;precondition(sentry.tick(0.02,player:contact,field:region))
+    }
+}
+var record = ExplorationProgress()
+let sequence = ["Amber","Blue","Rose"]
+precondition(record.light("Rose",in:"vale",order:sequence) == 0)
+for (i,color) in sequence.enumerated() {precondition(record.light(color,in:"vale",order:sequence) == i+1)}
+record.fighting = "guard";record.finish(false);precondition(record.defeated.isEmpty)
+record.fighting = "guard";record.finish(true);record.claimed.insert("guard")
+let progressData = try JSONEncoder().encode(record)
+let progressCopy = try JSONDecoder().decode(ExplorationProgress.self,from:progressData)
+precondition(progressCopy.defeated.contains("guard") && progressCopy.claimed.contains("guard") && progressCopy.lit["vale"] == 3)
+print("Patrol, contact, riddle, victory and treasure persistence passed")

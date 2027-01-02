@@ -8,7 +8,8 @@ struct WorldView: View {
     @State private var stridePhase = 0.0
     @State private var atlas = false
     @State private var route:[Int:Int] = [:]
-    @State private var guide = true
+    @State private var guide = false
+    @State private var walk:CGFloat = 0
     private var destination:String {
         switch game.mapLayer {
         case .outerRuins: return "Sun Arch"
@@ -23,7 +24,9 @@ struct WorldView: View {
         case "Cache": return game.supplyCharges < 3 ? "+1 Supply" : "Pack full"
         case "Gate": return "Enter " + destination
         case "Boss": return "Face Warden"
-        case "Duel": return "Challenge"
+        case "Local": return "Talk to " + game.localName
+        case "Amber","Blue","Rose": return "Light " + s.kind
+        case "Hoard","Vault": return "Open chest"
         case "Warp": return "Take portal"
         case "Rune": return "Read rune"
         case "Camp": return "Rest at camp"
@@ -31,9 +34,9 @@ struct WorldView: View {
         }
     }
     private var steps:[Int] {
-        var id = Int(game.position.x) + 48*Int(game.position.y)
+        var id = Int(game.position.x) + 72*Int(game.position.y)
         var path:[Int] = []
-        while let next = route[id], next != id, path.count < (atlas ? 1920 : 5) {
+        while let next = route[id], next != id, path.count < (atlas ? 4320 : 5) {
             path.append(next);id = next
         }
         return path
@@ -63,17 +66,24 @@ struct WorldView: View {
                 }.buttonStyle(.bordered).controlSize(.large)
             }.padding(.horizontal,22).padding(.bottom,5)
         }.onChange(of:game.mapLayer,initial:true) { _,_ in
+            game.resetGuards()
             if let goal = game.field.sites.first(where: {$0.kind == "Boss" || $0.kind == "Gate"}) {route = game.field.trail(to:goal)}
         }.onReceive(clock) { now in
             let dt = min(0.05,max(0,now.timeIntervalSince(last)))
             last = now
-            guard !atlas, phase == .active, drag != .zero else { return }
+            guard !atlas, phase == .active, game.dialogue == nil, game.screen == .exploration else { return }
+            walk += CGFloat(dt)*9
+            game.tickGuards(CGFloat(dt))
+            guard drag != .zero else { return }
             let len = hypot(stick.width,stick.height)
             guard len > 4 else { return }
             let factor = CGFloat(dt)*6.2*(len-4)/(34*len)
             game.position = game.field.moved(game.position, CGSize(width:stick.width*factor,height:stick.height*factor))
             stridePhase += dt*13
         }.onChange(of:drag) { _,v in if v == .zero {game.saveGame()} }
+        .alert(game.nearby?.kind == "Local" ? game.localName : game.mapLayer.title, isPresented: Binding(get:{game.dialogue != nil},set:{ if !$0 {game.dialogue = nil} })) {
+            Button("Continue") {game.dialogue = nil}
+        } message: {Text(game.dialogue ?? "")}
         .onChange(of:phase) { _,v in if v != .active {game.saveGame()} }
     }
     private var stick:CGSize {
@@ -81,38 +91,65 @@ struct WorldView: View {
         return CGSize(width:drag.width/f,height:drag.height/f)
     }
     @ViewBuilder private func landmark(_ site:Site,_ unit:CGFloat) -> some View {
-        if atlas {Marker(kind:site.kind,small:true)}
-        else {
-            let kind = site.kind == "Gate" && game.mapLayer == .floodedHall ? "Sluice" : site.kind
-            let scale:CGFloat = ["Gate","Boss","Sluice"].contains(kind) ? 2.7 : 1.65
-            Image("Trail"+kind).resizable().interpolation(.none).frame(width:unit*scale,height:unit*scale)
-                .shadow(color:kind == "Duel" ? .orange : .black,radius:4)
+        if site.kind == "Local" {
+            VStack(spacing:1) {
+                Text(game.localName).font(.caption.bold()).padding(.horizontal,6).background(.black.opacity(0.8),in:Capsule())
+                Image("Story"+game.localName).resizable().frame(width:unit*1.55,height:unit*1.55)
+            }.offset(y:-10)
+        } else if game.order.contains(site.kind) {
+            let lit = game.order.prefix(game.lights).contains(site.kind)
+            let tint:Color = site.kind == "Amber" ? .yellow : site.kind == "Rose" ? .pink : .blue
+            Image("Story"+site.kind).resizable().frame(width:unit*1.4,height:unit*1.7)
+                .brightness(lit ? 0.18 : 0).shadow(color:lit ? tint : .clear,radius:12)
+                .overlay(alignment:.top) {if lit {Circle().fill(.white).frame(width:7,height:7)}}
+        } else {
+            let sprite = spriteName(site)
+            let scale:CGFloat = ["TrailGate","TrailBoss","TrailSluice"].contains(sprite) ? 2.7 : 1.65
+            Image(sprite).resizable().interpolation(.none).frame(width:unit*scale,height:unit*scale)
         }
     }
+    private func spriteName(_ s:Site) -> String {
+        if s.kind == "Gate" && game.mapLayer == .floodedHall {return "TrailSluice"}
+        if s.kind == "Hoard" || s.kind == "Vault" {return "TrailCache"}
+        return "Trail"+s.kind
+    }
+    private func actors(_ u:CGFloat,_ x:CGFloat,_ y:CGFloat) -> some View {
+        ZStack(alignment:.topLeading) {
+            Color.clear.frame(width:1,height:1)
+            ForEach(game.field.sites) { s in
+                if !game.opened(s) {
+                    landmark(s,u).position(x:x+s.x*u,y:y+s.y*u-u*0.42)
+                }
+            }
+            ForEach(game.patrols) { guardUnit in
+                let step = sin(walk)
+                Image(step > 0 ? "StoryGuardA" : "StoryGuardB").resizable()
+                    .frame(width:u*1.55,height:u*1.55)
+                    .shadow(color:guardUnit.chasing ? .red : .black.opacity(0.4),radius:5)
+                    .position(x:x+guardUnit.point.x*u,y:y+guardUnit.point.y*u-u*0.52-abs(step)*3)
+            }
+        }.frame(width:u*72,height:u*60,alignment:.topLeading)
+    }
     private func scene(_ size:CGSize) -> some View {
-        let u = atlas ? min(size.width/48,size.height/40) : max(size.width/12.6,size.height/19)
+        let u = atlas ? min(size.width/72,size.height/60) : max(size.width/11.5,size.height/19)
         let p = game.position
-        let x = atlas ? (size.width-u*48)/2 : min(0,max(size.width-u*48,size.width/2-p.x*u))
-        let y = atlas ? (size.height-u*40)/2 : min(0,max(size.height-u*40,size.height*0.56-p.y*u))
+        let x = atlas ? (size.width-u*72)/2 : min(0,max(size.width-u*72,size.width/2-p.x*u))
+        let y = atlas ? (size.height-u*60)/2 : min(0,max(size.height-u*60,size.height*0.56-p.y*u))
         return ZStack(alignment:.topLeading) {
-            Image(game.field.name).resizable().interpolation(.none).frame(width:48*u,height:40*u).offset(x:x,y:y)
+            Image(game.field.name).resizable().interpolation(.none).frame(width:72*u,height:60*u).offset(x:x,y:y)
             if guide {
                 ForEach(steps,id:\.self) { cell in
                     Circle().fill(.yellow).frame(width:atlas ? 3 : 5,height:atlas ? 3 : 5).shadow(color:.black,radius:2)
-                        .position(x:x+(CGFloat(cell%48)+0.5)*u,y:y+(CGFloat(cell/48)+0.5)*u)
+                        .position(x:x+(CGFloat(cell%72)+0.5)*u,y:y+(CGFloat(cell/72)+0.5)*u)
                 }
             }
             if !atlas {
                 ForEach(game.field.crossings,id:\.self) { cell in
                     Image("TrailBridge").resizable().interpolation(.none).frame(width:u*2,height:u*2)
-                        .position(x:x+(CGFloat(cell%48)+0.5)*u,y:y+CGFloat(cell/48)*u)
+                        .position(x:x+(CGFloat(cell%72)+0.5)*u,y:y+CGFloat(cell/72)*u)
                 }
             }
-            ForEach(game.field.sites) { s in
-                if s.kind != "Cache" || (!atlas && !game.opened(s)) {
-                    landmark(s,u).position(x:x+s.x*u,y:y+s.y*u-(atlas ? 0 : u*0.42))
-                }
-            }
+            if !atlas {actors(u,x,y)}
             Ellipse().fill(.black.opacity(0.48)).frame(width:u,height:u*0.37).position(x:x+p.x*u,y:y+p.y*u)
             HeroPixel(index:game.selectedMemberIndex).frame(width:max(17,u*1.1),height:max(17,u*1.1))
                 .scaleEffect(x:drag.width < 0 ? -1 : 1,y:1)
@@ -122,18 +159,9 @@ struct WorldView: View {
             Text(atlas ? "Tap Close map to return" : "\(game.mapLayer.title) · ♥ \(game.partyHP) · ⚕ \(game.supplyCharges)/3")
                 .font(.caption.bold()).padding(7).background(.black.opacity(0.75),in:Capsule()).padding(6)
         }.overlay(alignment:.bottom) {
-            if atlas { Text("Orange: duel · Mint: rune · Purple: portal").font(.caption).padding(5) }
+            if atlas { Text("Trail button toggles directions").font(.caption).padding(5) }
             else if guide {Text("Gold trail → " + destination).font(.caption.bold()).padding(7).background(.black.opacity(0.78),in:Capsule()).padding(4)}
         }
-    }
-}
-private struct Marker:View {
-    let kind:String
-    let small:Bool
-    var body:some View {
-        let glyph = ["Rune":"diamond.fill","Duel":"flame.circle.fill","Camp":"tent.fill","Gate":"door.left.hand.open","Back":"arrow.down","Boss":"crown.fill","Warp":"sparkles"][kind] ?? "star"
-        let tint:Color = kind == "Duel" || kind == "Boss" ? .orange : kind == "Rune" ? .mint : kind == "Warp" ? .purple : .yellow
-        return Image(systemName:glyph).font(.system(size:small ? 9 : 22,weight:.bold)).foregroundStyle(tint).padding(small ? 2 : 7).background(.black.opacity(0.8),in:Circle()).overlay(Circle().stroke(tint)).shadow(color:tint,radius:small ? 1 : 7)
     }
 }
 struct HeroPixel: View {

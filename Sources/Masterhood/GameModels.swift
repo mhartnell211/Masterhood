@@ -228,6 +228,7 @@ struct Enemy: Identifiable, Codable, Equatable {
 
 struct GameSnapshot: Codable {
     var battle: Tactics? = nil
+    var exploration = ExplorationProgress()
     var locations: [String:CGPoint] = [:]
     var screen: Screen
     var selectedMemberIndex: Int
@@ -268,7 +269,7 @@ struct GameSnapshot: Codable {
         case supplyCharges
         case mapLayer
         case cardStash
-        case party, battle, locations
+        case party, battle, locations, exploration
     }
 
     init(
@@ -334,6 +335,7 @@ struct GameSnapshot: Codable {
         mapLayer = try container.decode(MapLayer.self, forKey: .mapLayer)
         cardStash = try container.decode([Card].self, forKey: .cardStash)
         party = try container.decode([PartyMember].self, forKey: .party)
+        exploration = try container.decodeIfPresent(ExplorationProgress.self,forKey:.exploration) ?? ExplorationProgress()
         locations = try container.decodeIfPresent([String:CGPoint].self, forKey:.locations) ?? [:]
         battle = try container.decodeIfPresent(Tactics.self, forKey:.battle)
     }
@@ -359,7 +361,26 @@ struct GameSnapshot: Codable {
         try container.encode(mapLayer, forKey: .mapLayer)
         try container.encode(cardStash, forKey: .cardStash)
         try container.encode(party, forKey: .party)
+        try container.encode(exploration,forKey:.exploration)
         try container.encode(locations, forKey:.locations)
         try container.encodeIfPresent(battle, forKey:.battle)
+    }
+}
+
+struct ExplorationProgress: Codable {
+    var defeated = Set<String>()
+    var claimed = Set<String>()
+    var fighting:String?
+    var lit:[String:Int] = [:]
+    mutating func light(_ color:String, in region:String, order:[String]) -> Int {
+        let n = lit[region] ?? 0
+        guard n < order.count else {return n}
+        let updated = order[n] == color ? n+1 : 0
+        lit[region] = updated
+        return updated
+    }
+    mutating func finish(_ victory:Bool) {
+        if let key = fighting, victory { defeated.insert(key) }
+        fighting = nil
     }
 }
