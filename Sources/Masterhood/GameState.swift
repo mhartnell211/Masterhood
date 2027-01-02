@@ -377,22 +377,31 @@ final class GameState: ObservableObject {
         dialogue = nil
         restore(from:saved)
     }
-    static func draft() -> [PartyMember] {
+    static func candidates() -> [PartyMember] {
         let extra = [
             PartyMember(name:"Rowan",domains:[.leadership:5,.warfare:3,.deception:1],equippedCards:[Card(effect:.shieldChant),Card(effect:.bladeBurst)],masterDomain:nil),
             PartyMember(name:"Iris",domains:[.enchantment:5,.scholarship:3,.leadership:1],equippedCards:[Card(effect:.arcanePulse),Card(effect:.fieldMend)],masterDomain:nil),
             PartyMember(name:"Flint",domains:[.craftsmanship:5,.deception:3,.warfare:1],equippedCards:[Card(effect:.tinkersEdge),Card(effect:.shadowSlip)],masterDomain:nil)
         ]
-        return Array((startingParty + extra).shuffled().prefix(3))
+        return startingParty + extra
+    }
+    static func draft() -> [PartyMember] {
+        Array(candidates().shuffled().prefix(3))
+    }
+    static func lineup(_ hero:PartyMember) -> (party:[PartyMember],slot:Int) {
+        var members = startingParty
+        let slot = ["Rowan":0,"Iris":1,"Flint":2][hero.name] ?? members.firstIndex(where:{$0.name == hero.name}) ?? 0
+        members[slot] = hero
+        return (members,slot)
     }
     func startGame(leader:PartyMember? = nil) {
         progress = ExplorationProgress();dialogue = nil;locations = [:]; battle = nil; selectedMemberIndex = 0
         position = CGPoint(x:24.5,y:33.5)
         party = Self.startingParty
         if let hero = leader {
-            let slot = ["Rowan":0,"Iris":1,"Flint":2][hero.name] ?? party.firstIndex(where:{$0.name == hero.name}) ?? 0
-            party[slot] = hero
-            selectedMemberIndex = slot
+            let lineup = Self.lineup(hero)
+            party = lineup.party
+            selectedMemberIndex = lineup.slot
         }
         cardStash = Self.startingCardStash
         mapLayer = .outerRuins

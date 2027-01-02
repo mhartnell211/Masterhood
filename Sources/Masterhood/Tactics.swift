@@ -17,6 +17,16 @@ struct MoveCard: Codable {
     let owner:Int
     let power:Int
     var friendly:Bool { effect == .fieldMend || effect == .shieldChant }
+    var previewText:String {
+        switch effect {
+        case .bladeBurst: return "Deal \(power) damage to one enemy. Finish a threat before it attacks."
+        case .shieldChant: return "Give one ally \(power) guard to absorb incoming damage. Protect the front line even at full health."
+        case .fieldMend: return "Restore up to \(power) HP to a standing ally. Heal a wounded fighter before the next hit."
+        case .shadowSlip: return "Deal \(power) damage and delay one enemy’s attack by a turn. Use it when their timer is at 1."
+        case .arcanePulse: return "Deal \(power) damage to every enemy. Clear weakened foes in both lanes at once."
+        case .tinkersEdge: return "Deal \(power) damage and gain 1 supply, up to 3. Restock for party healing while attacking."
+        }
+    }
     var description:String {
         switch effect {
         case .shieldChant: return "+\(power) guard"
@@ -57,15 +67,18 @@ struct Tactics: Codable {
     var log = "Choose a card, then tap its target."
     var won:Bool { foes.allSatisfy { $0.hp == 0 } }
     var lost:Bool { allies.allSatisfy { $0.hp == 0 } }
+    static func fighter(_ p:PartyMember,at i:Int) -> Fighter {
+        let domain:Domain = [.warfare,.enchantment,.deception][i]
+        let speed = [3,3,2][i]
+        let strength = [3,2,1][i]+p.value(for:domain)/4+(p.hasMastered(domain) ? 2 : 0)
+        return Fighter(name:p.name,hp:8,power:strength,period:speed,clock:speed,shield:p.hasMastered(.deception) ? 2 : 0,hero:i)
+    }
     init(_ party:[PartyMember],_ enemy:Enemy,_ stock:Int) {
         supply = stock
         let boss = enemy.hp > 20
         foes = [Fighter(name:"Briar",hp:boss ? 11 : 7,power:3,period:2,clock:2), Fighter(name:boss ? "Regent" : "Warden",hp:enemy.hp,power:enemy.attack,period:3,clock:3), Fighter(name:"Wisp",hp:boss ? 9 : 6,power:2,period:2,clock:1)]
         for (i,p) in party.enumerated() {
-            let domain:Domain = [.warfare,.enchantment,.deception][i]
-            let speed = [3,3,2][i]
-            let strength = [3,2,1][i]+p.value(for:domain)/4+(p.hasMastered(domain) ? 2 : 0)
-            allies.append(Fighter(name:p.name,hp:8,power:strength,period:speed,clock:speed,shield:p.hasMastered(.deception) ? 2 : 0,hero:i))
+            allies.append(Self.fighter(p,at:i))
             for c in p.equippedCards {draw.append(MoveCard(c.effect,i,p))}
         }
         draw.shuffle()

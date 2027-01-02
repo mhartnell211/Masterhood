@@ -83,6 +83,24 @@ func checkMenu() {
     let previous = defaults.data(forKey:key)
     defer { defaults.set(previous,forKey:key) }
     defaults.removeObject(forKey:key)
+    let roster = GameState.candidates()
+    precondition(roster.count == 6)
+    for hero in roster {
+        let preview = GameState.lineup(hero)
+        let unit = Tactics.fighter(hero,at:preview.slot)
+        let run = GameState(loadSavedGame:false)
+        run.startGame(leader:hero)
+        precondition(run.party.map { $0.name } == preview.party.map { $0.name })
+        let fight = Tactics(run.party,run.enemy,1)
+        let actual = fight.allies[run.selectedMemberIndex]
+        precondition(actual.name == hero.name && actual.hp == unit.hp && actual.power == unit.power && actual.period == unit.period)
+        for card in hero.equippedCards {
+            let move = MoveCard(card.effect,preview.slot,hero)
+            precondition(move.previewText.contains(String(move.power)))
+            precondition((fight.hand + fight.draw).contains { $0.owner == preview.slot && $0.effect == move.effect && $0.power == move.power })
+        }
+    }
+    defaults.removeObject(forKey:key)
     let fresh = GameState()
     precondition(fresh.screen == .title && fresh.savedRegion == nil)
     for _ in 0..<20 {

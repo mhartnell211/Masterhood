@@ -98,6 +98,7 @@ struct ContentView: View {
     }
     private func choose() {
         choices = GameState.draft()
+        selected = choices.first
         page = .pick
     }
     private var titleScreen:some View {
@@ -122,13 +123,9 @@ struct ContentView: View {
                 Button("Choose a leader") {choose()}.buttonStyle(PrimaryButtonStyle())
             case .pick:
                 Text("Choose your leader").font(.title.bold())
-                Text("Two companions will join you.").foregroundStyle(.secondary)
-                ForEach(choices) { hero in
-                    Button {
-                        if game.hasSaveData {selected = hero; replaceSave = true}
-                        else {begin(hero)}
-                    } label: {heroRow(hero)}.buttonStyle(.plain)
-                }
+                Text("Tap a hero to compare automatic attacks and preview skills. Choose below when ready.").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(choices) { hero in heroRow(hero) }
+                if let hero = selected {profile(hero)}
             case .settings:
                 card {
                     Text("Settings").font(.title.bold())
@@ -146,22 +143,69 @@ struct ContentView: View {
             }
         }.confirmationDialog("Replace your saved game?",isPresented:$replaceSave,titleVisibility:.visible) {
             Button("Replace save and start",role:.destructive) {if let hero = selected {begin(hero)}}
-            Button("Keep current save",role:.cancel) {selected = nil}
+            Button("Keep current save",role:.cancel) {}
         } message: {Text("Starting with \(selected?.name ?? "this leader") replaces your current journey. This cannot be undone.")}
     }
+    private func role(_ hero:PartyMember) -> (String,String) {
+        switch hero.name {
+        case "Ellio": return ("Striker", "Hits hardest on automatic attacks. Shield the front line between swings. Neither skill heals lost HP.")
+        case "Rowan": return ("Protector", "Gives more guard than Ellio but deals less damage. Protect a vulnerable ally before a big hit.")
+        case "Lilas": return ("Healer", "Can heal, hit a group or replenish supplies. Rely on Ellio for heavy single-target damage.")
+        case "Iris": return ("Battle mage", "Combines group damage with healing and hits harder automatically than Lilas. Gives up the supply skill.")
+        case "Guide": return ("Disruptor", "Attacks often and can delay a dangerous enemy. Starts with one skill and room to equip another.")
+        default: return ("Field engineer", "Trades some automatic damage for supplies and control. Delay an attacker to buy time for a heal.")
+        }
+    }
     private func heroRow(_ hero:PartyMember) -> some View {
-        let skill = hero.domains.max { $0.value < $1.value }
-        return card {
-            HStack(spacing:12) {
-                HeroPixel(index:HeroPixel.portrait(hero.name)).frame(width:54,height:54)
+        let unit = Tactics.fighter(hero,at:GameState.lineup(hero).slot)
+        let active = selected?.id == hero.id
+        return Button {selected = hero} label: {
+            HStack(spacing:10) {
+                HeroPixel(index:HeroPixel.portrait(hero.name)).frame(width:42,height:42)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(hero.name).font(.title3.bold())
-                    if let skill {Text("\(skill.key.title) · \(skill.value)").font(.subheadline.bold()).foregroundStyle(.mint)}
-                    Text(hero.equippedCards.map { $0.effect.title }.joined(separator:" · ")).font(.caption).fixedSize(horizontal:false,vertical:true)
+                    Text(hero.name + " · " + role(hero).0).bold()
+                    Text("\(unit.hp) HP  ·  \(unit.power) damage every \(unit.period) turns").font(.subheadline).monospacedDigit()
                 }
-                Spacer();Image(systemName:"chevron.right").foregroundStyle(.secondary)
-            }.multilineTextAlignment(.leading)
-        }.contentShape(Rectangle())
+                Spacer(minLength:0)
+                Image(systemName:active ? "checkmark.circle.fill" : "circle").foregroundStyle(active ? Color.mint : Color.secondary)
+            }.multilineTextAlignment(.leading).padding(12)
+                .background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
+                .overlay(RoundedRectangle(cornerRadius:16).stroke(active ? Color.mint : Color.clear,lineWidth:2))
+        }.buttonStyle(.plain).accessibilityValue(active ? "Previewing" : "Preview")
+    }
+    private func profile(_ hero:PartyMember) -> some View {
+        let lineup = GameState.lineup(hero)
+        let names = lineup.party.filter {$0.id != hero.id}.map { $0.name }.joined(separator:" and ")
+        return VStack(spacing:14) {
+            card {
+                Text("Leading with " + hero.name).font(.title3.bold())
+                Text(role(hero).1)
+                Text("Companions: " + names).font(.subheadline.bold()).foregroundStyle(.mint)
+                Divider()
+                Text("Starting skills · \(hero.equippedCards.count)/\(hero.cardSlots) equipped").font(.headline)
+                Text("Play one ready skill before automatic attacks. Each play costs one turn.").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(hero.equippedCards) { skill in
+                    let move = MoveCard(skill.effect,lineup.slot,hero)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(skill.effect.title).bold().foregroundStyle(.mint)
+                        Text(move.previewText).font(.subheadline)
+                    }.padding(.vertical,3)
+                }
+            }
+            card {
+                Text("Domain levels").font(.headline)
+                Text("Your active hero adds the matching level to encounter rolls. You can switch heroes while exploring.").font(.subheadline)
+                ForEach(Domain.allCases) { domain in
+                    HStack {
+                        Text(domain.title);Spacer()
+                        Text("\(hero.value(for:domain))/10").monospacedDigit().bold()
+                    }.font(.subheadline)
+                }
+            }
+            Button("Choose " + hero.name) {
+                if game.hasSaveData {replaceSave = true} else {begin(hero)}
+            }.buttonStyle(PrimaryButtonStyle())
+        }.fixedSize(horizontal:false,vertical:true)
     }
 
     private var campScreen: some View {
