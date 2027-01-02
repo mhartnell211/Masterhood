@@ -698,6 +698,7 @@ final class GameState: ObservableObject {
         cardStash = snapshot.cardStash
         party = snapshot.party
         battle = snapshot.battle
+        battle?.addItemsIfMissing()
         if screen == .combat && battle == nil {
             if let foe = currentEnemy {battle = Tactics(party,foe,supplyCharges);partyHP = 24}
             else {screen = .exploration}

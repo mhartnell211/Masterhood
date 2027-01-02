@@ -42,193 +42,192 @@ private struct HeroCard:View {
             .contentShape(Rectangle()).opacity(unit.hp == 0 ? 0.48 : 1)
     }
 }
+private struct BoardRects:PreferenceKey {
+    static var defaultValue:[Int:CGRect] {[:]}
+    static func reduce(value:inout [Int:CGRect],nextValue:()->[Int:CGRect]) {
+        value.merge(nextValue()) {_,new in new}
+    }
+}
 struct BattleView:View {
-    @State private var focus:Int?
     @EnvironmentObject var game:GameState
     let fight:Tactics
     @State private var choice:Int?
     @State private var moving:Int?
-    @State private var pending:Tactics?
+    @State private var rects:[Int:CGRect] = [:]
+    @GestureState private var finger:CGPoint?
     @State private var help = false
+    @State private var notice = ""
     private var card:MoveCard? {
-        guard let n = choice, fight.hand.indices.contains(n) else {return nil}
-        return fight.hand[n]
+        guard let i = choice, fight.hand.indices.contains(i) else {return nil}
+        return fight.hand[i]
     }
-    private var instruction:String {
-        if let c = card {
-            if c.effect == .shadowSlip && fight.beat == 0 {return "Tap Wisp to delay its attack."}
-            return c.friendly ? "Tap a gold hero to help them." : "Tap a gold enemy to preview the hit."
+    private func measure(_ id:Int) -> some View {
+        GeometryReader { geo in
+            Color.clear.preference(key:BoardRects.self,value:[id:geo.frame(in:.named("table"))])
         }
-        if moving != nil {return "Tap a gold position to move for free."}
-        if fight.beat == 0, let first = fight.hand.first, first.effect == .shadowSlip {return "Tap \(game.party[first.owner].name), then Shadow Slip to stop Wisp."}
-        return fight.hand.isEmpty ? "No cards equipped. Wait to let your heroes attack." : "Tap a hero. ● means a skill is ready."
     }
-    private var forecast:String {
-        var f = fight; f.advance("Next")
-        return f.log == "Next" ? "No automatic attacks this turn" : f.log
+    private func accepts(_ id:Int) -> Bool {
+        if let n = choice {return fight.legal(n,drop:id)}
+        return moving != nil && id < 4 && moving != id
     }
-    private func clear() {choice = nil;moving = nil;pending = nil;focus = nil}
-    private func preview(_ action:(inout Tactics)->Void) {
-        var next = fight;action(&next);pending = next
+    private func clear() {choice = nil; moving = nil; notice = ""}
+    private func commit(_ action:(inout Tactics)->Void) {
+        var next = fight; action(&next);clear();game.resolve(next)
     }
-    private func tap(_ index:Int,_ enemy:Bool) {
-        if let c = choice {preview {$0.play(c,on:index)};return}
-        guard !enemy else {return}
-        if let from = moving {
-            if index != from {var next = fight;next.move(from,to:index);game.resolve(next)}
-            clear()
-        } else {focus = index}
-    }
-    private func slot(_ index:Int,_ enemy:Bool) -> some View {
-        let team = enemy ? fight.foes : fight.allies
-        let unit = team.indices.contains(index) ? team[index] : Tactics.vacancy
-        let alive = unit.hp > 0
-        let valid = card.map { $0.friendly != enemy && alive } ?? (!enemy && (alive || moving != nil))
-        let glow = valid && (moving != nil || card != nil)
-        let tint:Color = enemy ? .pink : .mint
-        let attackers = enemy ? fight.allies : fight.foes
-        let threatened = alive && attackers.indices.contains { n in
-            attackers[n].hp > 0 && attackers[n].clock == 1 && fight.target(n,in:team) == index
+    private func hit(_ id:Int) {
+        if let n = choice {
+            guard accepts(id) else {notice = "Invalid target · no turn spent";return}
+            commit {$0.dropCard(n,at:id)}
+        } else if id < 4 {
+            if let from = moving {commit {$0.move(from,to:id)}}
+            else if fight.allies.indices.contains(id),fight.allies[id].hp > 0 {moving = id;notice = ""}
         }
-        let outline:Color = glow ? .yellow : threatened ? .orange : tint.opacity(0.55)
-        let symbol = unit.name == "Wisp" ? "flame.fill" : unit.name == "Briar" ? "leaf.fill" : "crown.fill"
-        return Button { tap(index,enemy) } label: {
-            VStack(spacing:2) {
-                if alive {
-                    Text(unit.name).font(.caption.bold())
-                    if enemy {Image(systemName:symbol).foregroundStyle(tint).frame(height:26)}
-                    else {HeroPixel(index:HeroPixel.portrait(unit.name)).frame(width:26,height:26)}
-                    Text("♥ \(unit.hp)  ⚔ \(unit.power)" + (unit.shield > 0 ? " ◆\(unit.shield)" : "")).font(.caption.bold()).monospacedDigit()
-                    Text(unit.clock == 1 ? "Hits now" : "In \(unit.clock)").font(.caption2.bold()).monospacedDigit()
-                        .foregroundStyle(unit.clock == 1 ? Color.black : tint)
-                        .padding(.horizontal,6).background(unit.clock == 1 ? Color.yellow : Color.clear,in:Capsule())
-                } else {Text(glow ? "Move here" : "—").font(.caption)}
-            }.lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth:.infinity,minHeight:88)
-            .background(.black.opacity(alive ? 0.74 : 0.25),in:RoundedRectangle(cornerRadius:12))
-            .overlay(RoundedRectangle(cornerRadius:12).stroke(outline,lineWidth:glow || threatened ? 2 : 1))
-            .overlay(alignment:.trailing) {
-                if threatened && !glow {Image(systemName:"scope").font(.caption.bold()).foregroundStyle(.orange).padding(3).background(.black,in:Circle())}
+    }
+    private func drag(_ n:Int) -> some Gesture {
+        DragGesture(minimumDistance:5,coordinateSpace:.named("table"))
+            .updating($finger) {value,state,_ in state = value.location}
+            .onChanged { _ in moving = nil;choice = n;notice = "" }
+            .onEnded { value in
+                guard let zone = rects.first(where:{fight.legal(n,drop:$0.key) && $0.value.contains(value.location)}) else {
+                    clear();notice = "No play · drop on a highlighted target";return
+                }
+                commit {$0.dropCard(n,at:zone.key)}
             }
-            .contentShape(Rectangle())
-        }.disabled(!valid || pending != nil).opacity(card != nil && !valid ? 0.55 : 1)
     }
-    private func lane(_ n:Int) -> some View {
-        HStack(spacing:4) {
-            slot(n+1,false);slot(n,false)
+    private func border(_ id:Int) -> Color {
+        guard accepts(id) else {return .white.opacity(0.2)}
+        if let point = finger,rects[id]?.contains(point) == true {return .white}
+        return .yellow
+    }
+    private func slot(_ id:Int,short:Bool) -> some View {
+        let enemy = id >= 4
+        let team = enemy ? fight.foes : fight.allies
+        let i = id%4
+        let unit = team.indices.contains(i) ? team[i] : Tactics.vacancy
+        let tint:Color = enemy ? .pink : .mint
+        let art = unit.name == "Wisp" ? "flame.fill" : unit.name == "Briar" ? "leaf.fill" : "crown.fill"
+        return Button {hit(id)} label: {
+            VStack(spacing:2) {
+                if unit.hp > 0 {
+                    Text(unit.name).font(.caption.bold()).foregroundStyle(tint)
+                    if enemy {Image(systemName:art).foregroundStyle(tint).font(.title3).frame(height:short ? 20 : 36)}
+                    else {HeroPixel(index:HeroPixel.portrait(unit.name)).frame(width:short ? 20 : 36,height:short ? 20 : 36)}
+                    Text("♥\(unit.hp) ⚔\(unit.power)" + (unit.shield > 0 ? " ◆\(unit.shield)" : "")).font(.caption.bold())
+                    Text(unit.clock == 1 ? "Hits now" : "In \(unit.clock)").font(.caption2.bold()).foregroundStyle(unit.clock == 1 ? Color.yellow : Color.white)
+                    if !short && !enemy {
+                        Text(game.party[unit.hero].equippedCards.map { $0.effect.title }.joined(separator:" · ")).font(.caption2).lineLimit(2).foregroundStyle(.mint)
+                    }
+                } else {Text(accepts(id) ? "Move here" : "—")}
+            }.lineLimit(1).minimumScaleFactor(0.65).monospacedDigit().frame(maxWidth:.infinity,maxHeight:.infinity)
+                .background(LinearGradient(colors:[tint.opacity(unit.hp > 0 ? 0.32 : 0.05),.black.opacity(0.88)],startPoint:.top,endPoint:.bottom),in:RoundedRectangle(cornerRadius:12))
+                .overlay(RoundedRectangle(cornerRadius:12).stroke(moving == id ? .mint : border(id),lineWidth:accepts(id) ? 3 : 1)).contentShape(Rectangle())
+        }.background(measure(id))
+    }
+    private func row(_ n:Int,short:Bool) -> some View {
+        let id = n/2+8
+        return HStack(spacing:4) {
+            slot(n+1,short:short);slot(n,short:short)
             Image(systemName:"arrow.left.arrow.right").font(.caption2)
-            slot(n,true);slot(n+1,true)
+            slot(n+4,short:short);slot(n+5,short:short)
+        }.padding(4).background(measure(id)).overlay {
+            if card?.item != nil {
+                RoundedRectangle(cornerRadius:14).stroke(border(id),lineWidth:3).background(accepts(id) ? Color.yellow.opacity(0.1) : Color.black.opacity(0.4))
+                    .contentShape(Rectangle()).onTapGesture {hit(id)}
+            }
         }
     }
-    private var board:some View {
-        VStack(spacing:6) {
-            HStack {
-                Text("YOUR PARTY").foregroundStyle(.mint);Spacer();Text("Turn \(fight.beat+1)");Spacer();Text("ENEMIES").foregroundStyle(.pink)
-            }.font(.caption.bold())
-            HStack(spacing:0) {
-                Text("Rear").frame(maxWidth:.infinity);Text("Front").frame(maxWidth:.infinity)
-                Spacer().frame(width:20)
-                Text("Front").frame(maxWidth:.infinity);Text("Rear").frame(maxWidth:.infinity)
-            }.font(.caption2.bold()).foregroundStyle(.secondary)
-            VStack(spacing:8) {lane(0);lane(2)}.padding(6).background {
-                Image(game.field.name).resizable().scaledToFill().overlay(.black.opacity(0.32))
-            }.clipShape(RoundedRectangle(cornerRadius:16))
-            Text(forecast).font(.caption.bold()).foregroundStyle(.yellow).multilineTextAlignment(.center)
-
-        }.frame(maxWidth:.infinity)
+    private var hint:String {
+        if !notice.isEmpty {return notice}
+        if moving != nil {return "Tap another friendly slot to move for free"}
+        guard let c = card else {return "Turn \(fight.beat+1) · Drag a card or tap a hero to move"}
+        if c.item != nil {return "Drop anywhere in a gold lane · " + c.description}
+        if c.effect == .fieldMend {return "Choose a wounded ally · " + c.description}
+        if c.friendly {return "Choose a living ally · " + c.description}
+        return "Drop on \(game.party[c.owner].name) for auto-target or aim at a foe"
+    }
+    private func face(_ c:MoveCard,active:Bool) -> some View {
+        let tint:Color = c.item != nil ? .orange : c.friendly ? .mint : .cyan
+        let icons:[CardEffect:String] = [.bladeBurst:"bolt.fill",.fieldMend:"heart.fill",.shieldChant:"shield.fill",.shadowSlip:"moon.fill",.arcanePulse:"sparkles",.tinkersEdge:"gearshape.fill"]
+        let art = c.item == .ember ? "flame.fill" : c.item == .wall ? "shield.lefthalf.filled" : icons[c.effect] ?? "sparkles"
+        return VStack(spacing:3) {
+            Text(c.item == nil ? "SKILL · " + game.party[c.owner].name : "ITEM · LANE").font(.caption2.bold()).foregroundStyle(tint)
+            Image(systemName:art).font(.title3).foregroundStyle(tint)
+            Text(c.title).font(.subheadline.bold())
+            Text(c.description).font(.caption.bold())
+        }.lineLimit(1).minimumScaleFactor(0.6).padding(4).frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(LinearGradient(colors:[tint.opacity(0.42),.black.opacity(0.95)],startPoint:.top,endPoint:.bottom),in:RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).stroke(active ? Color.yellow : tint,lineWidth:active ? 3 : 1)).contentShape(Rectangle())
     }
     private var hand:some View {
-        HStack(spacing:6) {
-            ForEach(game.party.indices,id:\.self) { hero in
-                if let index = fight.allies.firstIndex(where: {$0.hero == hero}) {
-                    let u = fight.allies[index]
-                    let ready = fight.hand.filter {$0.owner == hero}.map { $0.effect }
-                    Button {focus = index} label: {
-                        HeroCard(unit:u,member:game.party[hero],ready:ready,focused:focus == index || (fight.beat == 0 && ready.contains(.shadowSlip)))
-                    }.disabled(u.hp == 0)
-                }
+        HStack(spacing:7) {
+            ForEach(fight.hand.indices,id:\.self) { n in
+                face(fight.hand[n],active:choice == n)
+                    .onTapGesture {notice = "";moving = nil;choice = choice == n ? nil : n}
+                    .simultaneousGesture(drag(n))
+                    .accessibilityAddTraits(.isButton)
             }
-        }.frame(height:(game.party.map { $0.equippedCards.count }.max() ?? 0) > 3 ? 208 : 174)
-    }
-    private func skills(_ index:Int) -> some View {
-        let u = fight.allies[index]
-        let available = fight.hand.indices.filter {fight.hand[$0].owner == u.hero}
-        return VStack(spacing:6) {
-            Text(u.name + " · Choose a skill").font(.headline)
-            if available.isEmpty { Text("No skill ready. Redraw or move this hero.").font(.caption) }
-            ForEach(available,id:\.self) { n in
-                let c = fight.hand[n]
-                Button {choice = n;focus = nil} label:{
-                    HStack {Text(c.effect.title).bold();Spacer();Text(c.description)}.font(.subheadline).frame(maxWidth:.infinity,minHeight:32)
-                }.buttonStyle(.borderedProminent).tint(.teal)
-            }
-            Button("Move \(u.name) · Free") {moving = index;focus = nil}.buttonStyle(.bordered)
         }
     }
-    private var controls:some View {
-        HStack {
-            if choice != nil || moving != nil || focus != nil { Button("Cancel") {clear()} }
+    private func aid() {
+        commit { f in
+            f.supply -= 1
+            for i in f.allies.indices where f.allies[i].hp > 0 {
+                let heal = game.party[f.allies[i].hero].hasMastered(.craftsmanship) ? 5 : 3
+                f.allies[i].hp = min(8,f.allies[i].hp+heal)
+            }
+            f.advance("Party aid")
+        }
+    }
+    private func controls(_ wide:Bool) -> some View {
+        let layout = wide ? AnyLayout(VStackLayout(spacing:5)) : AnyLayout(HStackLayout(spacing:4))
+        return layout {
+            if choice != nil || moving != nil {Button("Cancel") {clear()}}
             else {
-                Button(fight.charge == 3 ? "Free redraw" : "Redraw") {preview { $0.cycle() }}.disabled(fight.hand.isEmpty)
-                Button("Wait") {preview { $0.advance("Wait") }}
-                Button("Aid ×\(fight.supply)") {preview { f in
-                    f.supply -= 1
-                    for i in f.allies.indices where f.allies[i].hp > 0 {
-                        let heal = game.party[f.allies[i].hero].hasMastered(.craftsmanship) ? 5 : 3
-                        f.allies[i].hp = min(8,f.allies[i].hp+heal)
-                    }
-                    f.advance("Party aid")
-                }}.disabled(fight.supply == 0)
+                Button(fight.charge == 3 ? "Free draw" : "Redraw \(fight.charge)/3") {commit {$0.cycle()}}
+                Button("Wait") {commit {$0.advance("Wait")}}
+                Button("Aid ×\(fight.supply)") {aid()}.disabled(fight.supply == 0)
             }
             Button("Help") {help = true}
-        }.buttonStyle(.bordered).font(.caption.bold()).frame(minHeight:44)
+        }.buttonStyle(.bordered).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
     }
-    private func summary(_ next:Tactics) -> String {
-        var lines:[String] = []
-        for (old,new) in [(fight.allies,next.allies),(fight.foes,next.foes)] {
-            for (a,b) in zip(old,new) where a.hp > 0 {
-                if a.hp != b.hp { lines.append("\(a.name): \(a.hp) → \(b.hp) HP") }
-                if a.shield != b.shield { lines.append("\(a.name): \(a.shield) → \(b.shield) guard") }
-                if b.clock > a.clock-1 && a.clock > 1 && b.hp > 0 {lines.append("\(a.name) delayed")}
-            }
-        }
-        if next.won {lines.append("Victory")};if next.lost {lines.append("Defeat")}
-        if lines.isEmpty {lines.append(next.beat == fight.beat ? "Replace hand without spending a turn" : "No health lost this turn")}
-        return lines.joined(separator:"  ·  ")
+    private func board(_ short:Bool) -> some View {
+        VStack(spacing:2) {row(0,short:short); row(2,short:short)}
+            .background {Image(game.field.name).resizable().scaledToFill().overlay(.black.opacity(0.64))}
+            .clipShape(RoundedRectangle(cornerRadius:14))
     }
     var body:some View {
-        VStack(spacing:5) {
-            ScrollView {board}
-            if let next = pending {
-                Text(next.log.components(separatedBy:" · ").first ?? "Preview").font(.headline)
-                Text(summary(next)).multilineTextAlignment(.center).font(.subheadline)
-                HStack {
-                    Button("Cancel") {clear()}.buttonStyle(.bordered)
-                    Button(next.beat == fight.beat ? "Draw free" : "Play • 1 turn") {clear();game.resolve(next)}.buttonStyle(.borderedProminent).tint(.teal)
-                }.controlSize(.large)
-            } else {
-                if let index = focus {skills(index)}
-                else {
-                    Text(instruction).font(.subheadline.bold()).multilineTextAlignment(.center)
-                    if choice == nil && moving == nil {hand}
-                    else if let c = card {Text(c.effect.title + " · " + c.description).foregroundStyle(.mint)}
+        GeometryReader { g in
+            let wide = g.size.width > g.size.height
+            let short = g.size.height < 480
+            let layout = wide ? AnyLayout(HStackLayout(spacing:7)) : AnyLayout(VStackLayout(spacing:6))
+            layout {
+                VStack(spacing:4) {
+                    Text(hint).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(.yellow)
+                    board(short)
+                    hand.frame(height:wide ? min(106,g.size.height*0.30) : 120)
                 }
-                controls
-            }
+                controls(wide).frame(width:wide ? 105 : nil,height:wide ? nil : 44)
+            }.frame(width:g.size.width,height:g.size.height)
+            .overlay(alignment:.topLeading) {
+                if let pt = finger,let c = card {
+                    face(c,active:true).frame(width:105,height:98).background(.black,in:RoundedRectangle(cornerRadius:12)).shadow(radius:6).position(x:pt.x,y:pt.y-58).allowsHitTesting(false)
+                }
+            }.coordinateSpace(name:"table").onPreferenceChange(BoardRects.self) {rects = $0}
+            .onChange(of:g.size) {_,_ in clear()}
         }.buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.large)
         .sheet(isPresented:$help) {
             ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    if fight.beat > 0 {Text("Last turn").font(.headline);Text(fight.log)}
-                    Label("Expected target before your move",systemImage:"scope").foregroundStyle(.orange)
-                    Text("How to fight").font(.title.bold())
-                    Text("1. Tap a hero, choose a ready skill (●), then tap a gold target. Check the result and confirm. Cancel costs nothing.")
-                    Text("2. Your card resolves first. Then every timer drops by one. Hits now means the unit attacks this turn. Enemies act before heroes.")
-                    Text("3. Front fighters protect the rear from automatic attacks. If a lane empties, attacks cross over. Tap a hero, Move, then another position to move for free.")
-                    Text("♥ Health • ⚔ Attack • ◆ Guard absorbs damage. Defeat all enemies before your party falls.")
-                    Text("Ready skills refresh when all are spent. Redraw costs a turn until charged (\(fight.charge)/3). Wait advances timers. Aid spends one supply to heal standing heroes.")
+                VStack(alignment:.leading,spacing:14) {
+                    Text("Playing your hand").font(.title.bold())
+                    Text("Drag a skill to a gold character or tap the card and then its target. The named hero must be alive. Attack through that hero to hit the opposing front, or choose an enemy directly. Mend needs missing health.")
+                    Text("Orange items target a whole row. Ember Jar hits each foe for 2. Stone Ward gives every standing ally there 2 guard. Neither needs a hero to cast it.")
+                    Text("Cards resolve first. Timers then tick down and enemies strike before heroes. Tap two friendly positions to swap for free. Front fighters protect the rear from automatic attacks.")
+                    Text("Draw one after playing. Redrawing costs one turn until fully charged. Aid spends one supply to heal the party. Wait advances timers.")
+                    Text("Draw \(fight.draw.count) · Spent \(fight.spent.count)")
+                    if fight.beat > 0 {Text(fight.log)}
                     Button("Back to battle") {help = false}.buttonStyle(.borderedProminent)
                 }.padding()
-            }.preferredColorScheme(.dark)
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 
 struct ContentView: View {
+    @Environment(\.verticalSizeClass) private var vertical
     @EnvironmentObject private var game: GameState
 
     var body: some View {
@@ -13,7 +14,7 @@ struct ContentView: View {
             )
             .ignoresSafeArea().allowsHitTesting(false)
 
-            VStack(spacing: 8) {
+            VStack(spacing: vertical == .compact ? 2 : 8) {
                 if game.screen != .title {
                     HStack {
                         if game.screen != .exploration && game.screen != .ending {
@@ -25,7 +26,7 @@ struct ContentView: View {
                         Spacer()
                         Button("Save & Title") { page = .home; game.saveAndExit() }
                     }
-                    .buttonStyle(.bordered).controlSize(.large).tint(.mint).padding(.horizontal).zIndex(3)
+                    .buttonStyle(.bordered).controlSize(vertical == .compact ? .regular : .large).tint(.mint).padding(.horizontal).zIndex(3)
                 }
                 if game.screen == .exploration {
                     WorldView()

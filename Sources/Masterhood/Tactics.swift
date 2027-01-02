@@ -12,7 +12,16 @@ struct Fighter: Codable {
         shield = max(0,shield-n)
     }
 }
+enum LaneItem:String,Codable,CaseIterable {
+    case ember = "Ember Jar", wall = "Stone Ward"
+}
 struct MoveCard: Codable {
+    var item:LaneItem?
+    var title:String {item?.rawValue ?? effect.title}
+    init(item:LaneItem) {
+        self.item = item; owner = -1; power = 2
+        effect = item == .ember ? .arcanePulse : .shieldChant
+    }
     let effect:CardEffect
     let owner:Int
     let power:Int
@@ -28,6 +37,7 @@ struct MoveCard: Codable {
         }
     }
     var description:String {
+        if let item {return item == .ember ? "2 to each foe" : "+2 guard each"}
         switch effect {
         case .shieldChant: return "+\(power) guard"
         case .fieldMend: return "Heal \(power)"
@@ -81,11 +91,16 @@ struct Tactics: Codable {
             allies.append(Self.fighter(p,at:i))
             for c in p.equippedCards {draw.append(MoveCard(c.effect,i,p))}
         }
-        draw.shuffle()
-        if let first = draw.firstIndex(where: { $0.effect == .shadowSlip }) {
-            hand.append(draw.remove(at:first))
-        }
+        addItemsIfMissing()
         refill()
+    }
+    mutating func addItemsIfMissing() {
+        let existing = (draw + hand + spent).compactMap { $0.item }
+        let missing = LaneItem.allCases.filter { !existing.contains($0) }
+        if !missing.isEmpty {
+            draw += missing.map {MoveCard(item:$0)}
+            draw.shuffle()
+        }
     }
     mutating func refill() {
         while hand.count < 3 {
@@ -97,11 +112,40 @@ struct Tactics: Codable {
         let front = i < 2 ? 0 : 2
         return [front,front+1,2-front,3-front].first { team.indices.contains($0) && team[$0].hp > 0 }
     }
-    mutating func play(_ index:Int, on i:Int) {
-        guard hand.indices.contains(index) else {return}
+    // 0...3 are hero slots, 4...7 enemy slots, 8 and 9 the two lane surfaces.
+    func legal(_ index:Int, drop:Int) -> Bool {
+        guard !won, !lost, hand.indices.contains(index) else {return false}
         let c = hand[index]
-        let team = c.friendly ? allies : foes
-        guard team.indices.contains(i), team[i].hp > 0 else {return}
+        if let item = c.item {
+            guard (8...9).contains(drop) else {return false}
+            let side = item == .ember ? foes : allies
+            return side.indices.contains { $0/2 == drop-8 && side[$0].hp > 0 }
+        }
+        guard (0..<8).contains(drop), let caster = allies.firstIndex(where: {$0.hero == c.owner && $0.hp > 0}) else {return false}
+        if c.friendly {
+            return allies.indices.contains(drop) && allies[drop].hp > 0 && (c.effect != .fieldMend || allies[drop].hp < 8)
+        }
+        if drop == caster {return target(caster,in:foes) != nil}
+        return foes.indices.contains(drop-4) && foes[drop-4].hp > 0
+    }
+    mutating func dropCard(_ index:Int, at drop:Int) {
+        guard legal(index,drop:drop) else {return}
+        let c = hand[index]
+        let i:Int
+        if let item = c.item {
+            let lane = drop-8
+            spent.append(hand.remove(at:index))
+            if item == .ember {
+                for j in foes.indices where j/2 == lane && foes[j].hp > 0 {foes[j].hit(c.power)}
+            } else {
+                for j in allies.indices where j/2 == lane && allies[j].hp > 0 {allies[j].shield += c.power}
+            }
+            advance(c.title);return
+        }
+        if c.friendly {i = drop}
+        else if drop >= 4 {i = drop-4}
+        else if let auto = target(drop,in:foes) {i = auto}
+        else {return}
         spent.append(hand.remove(at:index))
         switch c.effect {
         case .fieldMend: allies[i].hp = min(8,allies[i].hp+c.power)
@@ -113,7 +157,7 @@ struct Tactics: Codable {
             if c.effect == .tinkersEdge {supply = min(3,supply+1)}
         }
         advance(c.effect.title)
-        if hand.isEmpty {refill()}
+
     }
     mutating func cycle() {
         let old = hand
@@ -144,10 +188,10 @@ struct Tactics: Codable {
             }
         }
         let standing = Set(allies.filter { $0.hp > 0 }.map { $0.hero })
-        hand.removeAll { !standing.contains($0.owner) }
-        draw.removeAll { !standing.contains($0.owner) }
-        spent.removeAll { !standing.contains($0.owner) }
-        if hand.isEmpty && !won && !lost { refill() }
+        hand.removeAll { $0.item == nil && !standing.contains($0.owner) }
+        draw.removeAll { $0.item == nil && !standing.contains($0.owner) }
+        spent.removeAll { $0.item == nil && !standing.contains($0.owner) }
+        if !won && !lost { refill() }
         log = events.joined(separator:" · ")
     }
 }

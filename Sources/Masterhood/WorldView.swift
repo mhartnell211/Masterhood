@@ -45,17 +45,16 @@ struct WorldView: View {
         return path
     }
     private let clock = Timer.publish(every:1.0/60,on:.main,in:.common).autoconnect()
-    var body: some View {
-        VStack(spacing:6) {
+    @Environment(\.verticalSizeClass) private var vertical
+    private var navigation:some View {
             HStack {
                 Button { atlas.toggle() } label: { Label(atlas ? "Close map" : "Map",systemImage:"map.fill") }
                 Button {guide.toggle()} label: {Image(systemName:guide ? "location.fill" : "location.slash")}.accessibilityLabel("Toggle trail")
                 Spacer()
                 Button("Party & Deck") { game.openCardManager() }
-            }.buttonStyle(.bordered).controlSize(.large).tint(.mint).padding(.horizontal,10).zIndex(2)
-            GeometryReader { g in
-                scene(g.size)
-            }.clipped().allowsHitTesting(false)
+            }.buttonStyle(.bordered).controlSize(vertical == .compact ? .regular : .large).tint(.mint).padding(.horizontal,10).zIndex(2)
+    }
+    private var controls:some View {
             HStack {
                 ZStack {
                     Circle().fill(.white.opacity(0.1)).overlay(Circle().stroke(.mint.opacity(0.4)))
@@ -73,6 +72,16 @@ struct WorldView: View {
                         .buttonStyle(.borderedProminent).tint(.teal).disabled(game.nearby == nil || atlas || action == "Collected" || action == "Pack full").lineLimit(1).minimumScaleFactor(0.7)
                 }.buttonStyle(.bordered).controlSize(.large)
             }.padding(.horizontal,22).padding(.bottom,5)
+    }
+    var body:some View {
+        VStack(spacing:4) {
+            navigation
+            GeometryReader { g in
+                scene(g.size).frame(width:g.size.width,height:g.size.height,alignment:.topLeading).clipped().allowsHitTesting(false)
+            }.overlay(alignment:.bottom) {
+                if vertical == .compact && !atlas {controls}
+            }
+            if vertical != .compact {controls}
         }.onChange(of:game.mapLayer,initial:true) { _,_ in
             game.resetGuards()
             if let goal = game.field.sites.first(where: {$0.kind == "Boss" || $0.kind == "Gate"}) {route = game.field.trail(to:goal)}
@@ -172,7 +181,7 @@ struct WorldView: View {
         }.frame(width:u*72,height:u*60,alignment:.topLeading)
     }
     private func scene(_ size:CGSize) -> some View {
-        let u = atlas ? min(size.width/72,size.height/60) : max(size.width/11.5,size.height/19)
+        let u = atlas ? min(size.width/72,size.height/60) : (vertical == .compact ? max(size.width/23,size.height/10) : max(size.width/11.5,size.height/19))
         let p = game.position
         let x = atlas ? (size.width-u*72)/2 : min(0,max(size.width-u*72,size.width/2-p.x*u))
         let y = atlas ? (size.height-u*60)/2 : min(0,max(size.height-u*60,size.height*0.56-p.y*u))

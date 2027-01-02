@@ -16,7 +16,7 @@ let restored = try JSONDecoder().decode(Tactics.self,from:data)
 precondition(restored.beat == 1 && restored.allies[2].hp == 6)
 var win = Tactics(game.party,game.enemy,1)
 win.foes.indices.forEach { win.foes[$0].hp = 1 }
-win.hand = [MoveCard(.arcanePulse,1,game.party[1])];win.play(0,on:1)
+win.hand = [MoveCard(.arcanePulse,1,game.party[1])];win.dropCard(0,at:5)
 precondition(win.won && win.allies.allSatisfy {$0.hp == 8})
 var loss = Tactics(game.party,game.bossEnemy,1)
 for i in loss.allies.indices {loss.allies[i].hp = 1;loss.foes[i].clock = 1}
@@ -24,9 +24,10 @@ loss.advance("Wait");precondition(loss.lost)
 print("Movement, sites, formation, save, win and loss checks passed")
 var lanes = Tactics(game.party,game.enemy,1)
 precondition(lanes.target(1,in:lanes.allies) == 0)
-precondition(lanes.hand[0].effect == .shadowSlip)
+precondition((lanes.hand + lanes.draw).compactMap { $0.item }.count == 2)
 var preview = lanes
-preview.play(0,on:2)
+preview.hand[0] = MoveCard(.shadowSlip,2,game.party[2])
+preview.dropCard(0,at:2)
 precondition(preview.allies[2].hp == 8 && preview.foes[2].clock == 1)
 precondition(lanes.beat == 0 && lanes.hand.count == 3)
 lanes.move(0,to:3)
@@ -37,7 +38,7 @@ precondition(reloaded.allies[3].hero == 0)
 lanes.charge = 3;lanes.cycle();precondition(lanes.beat == 0 && lanes.charge == 0)
 lanes.cycle();precondition(lanes.beat == 1)
 var shield = Tactics(game.party,game.enemy,1)
-shield.hand = [MoveCard(.shieldChant,0,game.party[0])];shield.play(0,on:2)
+shield.hand = [MoveCard(.shieldChant,0,game.party[0])];shield.dropCard(0,at:2)
 precondition(shield.allies[2].hp == 8 && shield.allies[2].shield == 2)
 print("Lanes, delay, guard, redraw and free swaps passed")
 for region in Field.regions {
@@ -123,3 +124,27 @@ func checkMenu() {
 }
 checkMenu()
 print("Title, three unique choices, safe draft and Continue passed")
+
+var board = Tactics(game.party,game.enemy,1)
+board.hand = [MoveCard(item:.ember),MoveCard(item:.wall),MoveCard(.fieldMend,1,game.party[1])]
+precondition(!board.legal(2,drop:1))
+board.allies[1].hp = 6
+precondition(board.legal(2,drop:1) && !board.legal(2,drop:5))
+board.dropCard(0,at:4)
+precondition(board.beat == 0 && board.hand.count == 3)
+let before = board.foes.map { $0.hp }
+board.dropCard(0,at:8)
+precondition(board.beat == 1 && board.hand.count == 3 && board.foes.map { $0.hp } == [before[0]-2,before[1]-2,before[2]])
+board.dropCard(0,at:9)
+precondition(board.allies[2].shield == 2 && board.allies[0].shield == 0)
+var legacy = Tactics(game.party,game.enemy,0)
+legacy.hand.removeAll { $0.item != nil };legacy.draw.removeAll { $0.item != nil }
+let legacyData = try JSONEncoder().encode(legacy)
+var migrated = try JSONDecoder().decode(Tactics.self,from:legacyData)
+migrated.addItemsIfMissing();migrated.addItemsIfMissing()
+precondition(migrated.draw.compactMap { $0.item }.count == 2)
+migrated.hand = [MoveCard(.bladeBurst,0,game.party[0])]
+precondition(migrated.legal(0,drop:0) && !migrated.legal(0,drop:1))
+migrated.allies[0].hp = 0
+precondition(!migrated.legal(0,drop:4))
+print("Lane effects, legal targets, replacement draws and item migration passed")
